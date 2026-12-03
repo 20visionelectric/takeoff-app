@@ -9,6 +9,10 @@
   var CODES = { "20VISION-REVIEW-2026": true };
   function codeOk() { try { return !!CODES[(localStorage.getItem(CODE_KEY) || "").trim().toUpperCase()]; } catch (e) { return false; } }
   var T = window.TVPlatform;
+  var IOS = (function () { try { return window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === "ios"; } catch (e) { return false; } })();
+  var STORE = IOS ? "the App Store" : "Google Play";
+  function PLAT() { var C = window.CdvPurchase; return C ? (IOS ? C.Platform.APPLE_APPSTORE : C.Platform.GOOGLE_PLAY) : null; }
+  var LEGAL = '<p class="muted" style="margin:0;font-size:12px;line-height:1.5">Auto-renews monthly until cancelled. Cancel at least 24 hours before renewal in your ' + (IOS ? "Apple ID settings" : "Google Play subscriptions") + '. <a href="https://20visionelectric.com/take-off-app/privacy" target="_blank" rel="noopener">Privacy policy</a> · <a href="' + (IOS ? "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" : "https://20visionelectric.com/take-off-app") + '" target="_blank" rel="noopener">Terms of use</a></p>';
 
   /* ---------------- AI settings ---------------- */
   function aiSettingsHtml() {
@@ -56,21 +60,21 @@
   var entitled = false, storeReady = false;
   function cachedEntitled() { try { var v = JSON.parse(localStorage.getItem(ENT_KEY) || "null"); return !!(v && v.ok && Date.now() - v.at < GRACE_MS); } catch (e) { return false; } }
   function setEntitled(ok) { entitled = ok; try { localStorage.setItem(ENT_KEY, JSON.stringify({ ok: ok, at: Date.now() })); } catch (e) { } renderPlan(); }
-  function needsPlan() { return T.isNative() && !entitled && !cachedEntitled() && !codeOk() && !T.trialOk(); }
+  function needsPlan() { if (IOS) return !entitled && !cachedEntitled(); return T.isNative() && !entitled && !cachedEntitled() && !codeOk() && !T.trialOk(); }
   function store() { return window.CdvPurchase && window.CdvPurchase.store; }
-  function refreshOwned() { var s = store(); if (!s) return; var p = s.get(PRODUCT, window.CdvPurchase.Platform.GOOGLE_PLAY); setEntitled(!!(p && p.owned)); }
+  function refreshOwned() { var s = store(); if (!s) return; var p = s.get(PRODUCT, PLAT()); setEntitled(!!(p && p.owned)); }
   function initBilling() {
     if (!T.isNative()) { entitled = true; return; }
     entitled = cachedEntitled();
     var C = window.CdvPurchase; if (!C) return;
     var s = C.store;
-    s.register([{ id: PRODUCT, type: C.ProductType.PAID_SUBSCRIPTION, platform: C.Platform.GOOGLE_PLAY }]);
+    s.register([{ id: PRODUCT, type: C.ProductType.PAID_SUBSCRIPTION, platform: PLAT() }]);
     s.when().approved(function (t) { t.verify(); }).verified(function (r) { r.finish(); }).finished(refreshOwned).productUpdated(refreshOwned).receiptUpdated(refreshOwned);
     s.error(function (err) { console.warn("billing", err && err.message); });
-    s.initialize([C.Platform.GOOGLE_PLAY]).then(function () { storeReady = true; refreshOwned(); renderPlan(); });
+    s.initialize([PLAT()]).then(function () { storeReady = true; refreshOwned(); renderPlan(); });
   }
   function priceText() {
-    var s = store(); var p = s && s.get(PRODUCT, window.CdvPurchase.Platform.GOOGLE_PLAY);
+    var s = store(); var p = s && s.get(PRODUCT, PLAT());
     var o = p && p.getOffer && p.getOffer(); var ph = o && o.pricingPhases;
     if (!ph || !ph.length) return "";
     var paid = ph.filter(function (x) { return x.priceMicros > 0; })[0]; var trial = ph.filter(function (x) { return x.priceMicros === 0; })[0];
@@ -79,24 +83,24 @@
   function showPaywall(reason) {
     if (T.trialExpired() && !reason) reason = "Your 30-day test has ended. Thanks for testing!";
     else if (T.trialExpired()) reason = "Your 30-day test has ended. " + reason;
-    openDialog('<div class="dlg-h"><h3>Start your free trial</h3></div><div class="dlg-b">' +
+    openDialog('<div class="dlg-h"><h3>' + (/Free trial/.test(priceText()) ? "Start your free trial" : "Subscribe to Take Off Pro") + '</h3></div><div class="dlg-b">' +
       '<p style="margin:0;line-height:1.55">' + (reason || "Your own jobs need a subscription.") + ' The tutorial and practice drawing stay free.</p>' +
-      '<ul style="margin:0;padding-left:18px;line-height:1.7"><li>Count symbols on every sheet, read legends, trace conduit runs</li><li>Markups, revision compare and adds/omits</li><li>Quote and itemized takeoff to Word, PDF and Excel</li><li>Cancel any time in Google Play</li></ul>' +
-      '<p class="muted num" id="pwPrice" style="margin:0">' + (priceText() || (storeReady ? "" : "Connecting to Google Play…")) + '</p><p class="muted" id="pwMsg" style="margin:0;font-size:12.5px"></p></div>' +
-      '<details style="margin-top:4px"><summary class="muted" style="cursor:pointer">Have an access code?</summary><div class="row" style="margin-top:8px"><input class="inp" id="pwCode" placeholder="Access code" style="flex:1" autocapitalize="characters"><button class="btn" id="pwCodeGo">Apply</button></div></details>' +
-      '<div class="dlg-f"><button class="btn" id="pwRestore">Restore purchase</button><span class="spacer"></span><button class="btn" data-close>Not now</button><button class="btn primary" id="pwBuy">Start free trial</button></div>');
+      '<ul style="margin:0;padding-left:18px;line-height:1.7"><li>Count symbols on every sheet, read legends, trace conduit runs</li><li>Markups, revision compare and adds/omits</li><li>Quote and itemized takeoff to Word, PDF and Excel</li><li>Cancel any time in ' + STORE + '</li></ul>' +
+      '<p class="muted num" id="pwPrice" style="margin:0">' + (priceText() || (storeReady ? "" : "Connecting to " + STORE + "…")) + '</p><p class="muted" id="pwMsg" style="margin:0;font-size:12.5px"></p>' + LEGAL + '</div>' +
+      (IOS ? '' : '<details style="margin-top:4px"><summary class="muted" style="cursor:pointer">Have an access code?</summary><div class="row" style="margin-top:8px"><input class="inp" id="pwCode" placeholder="Access code" style="flex:1" autocapitalize="characters"><button class="btn" id="pwCodeGo">Apply</button></div></details>') +
+      '<div class="dlg-f"><button class="btn" id="pwRestore">Restore purchase</button><span class="spacer"></span><button class="btn" data-close>Not now</button><button class="btn primary" id="pwBuy">' + (/Free trial/.test(priceText()) ? "Start free trial" : "Subscribe") + '</button></div>');
     document.getElementById("pwBuy").onclick = async function () {
       var s = store(); var msg = document.getElementById("pwMsg");
-      if (!s) { msg.textContent = "Google Play billing isn't available on this device."; return; }
-      var p = s.get(PRODUCT, window.CdvPurchase.Platform.GOOGLE_PLAY); var o = p && p.getOffer();
+      if (!s) { msg.textContent = "In-app purchases aren't available on this device."; return; }
+      var p = s.get(PRODUCT, PLAT()); var o = p && p.getOffer();
       if (!o) { msg.textContent = "The subscription isn't available yet. Check your connection and try again."; return; }
       var err = await o.order(); if (err && err.message) msg.textContent = err.message;
       setTimeout(function () { refreshOwned(); if (entitled) { closeDialog(); toast("Subscription active. Thank you!"); } }, 1500);
     };
-    document.getElementById("pwCodeGo").onclick = async function () { var v = document.getElementById("pwCode").value.trim().toUpperCase(); var tr = await T.tryTrial(v); if (tr) { if (tr.ok) { closeDialog(); renderPlan(); toast(tr.msg + " All features unlocked."); } else document.getElementById("pwMsg").textContent = tr.msg; return; } if (CODES[v]) { try { localStorage.setItem(CODE_KEY, v); } catch (e) { } closeDialog(); renderPlan(); toast("Access code accepted. All features unlocked."); } else document.getElementById("pwMsg").textContent = "That code isn't valid."; };
-    document.getElementById("pwRestore").onclick = async function () { var s = store(); if (!s) return; await s.restorePurchases(); refreshOwned(); document.getElementById("pwMsg").textContent = entitled ? "Subscription restored." : "No active subscription found for this Google account."; if (entitled) closeDialog(); };
+    if (document.getElementById("pwCodeGo")) document.getElementById("pwCodeGo").onclick = async function () { var v = document.getElementById("pwCode").value.trim().toUpperCase(); var tr = await T.tryTrial(v); if (tr) { if (tr.ok) { closeDialog(); renderPlan(); toast(tr.msg + " All features unlocked."); } else document.getElementById("pwMsg").textContent = tr.msg; return; } if (CODES[v]) { try { localStorage.setItem(CODE_KEY, v); } catch (e) { } closeDialog(); renderPlan(); toast("Access code accepted. All features unlocked."); } else document.getElementById("pwMsg").textContent = "That code isn't valid."; };
+    document.getElementById("pwRestore").onclick = async function () { var s = store(); if (!s) return; await s.restorePurchases(); refreshOwned(); document.getElementById("pwMsg").textContent = entitled ? "Subscription restored." : "No active subscription found for this " + (IOS ? "Apple ID." : "Google account."); if (entitled) closeDialog(); };
   }
-  function renderPlan() { var el = document.getElementById("planChip"); if (!el) return; el.textContent = !T.isNative() ? "" : (entitled || cachedEntitled() ? "Subscribed" : codeOk() ? "Access code active" : T.trialOk() ? "Test: " + T.trialDaysLeft() + " days left" : "Free trial available"); el.hidden = !T.isNative(); }
+  function renderPlan() { var el = document.getElementById("planChip"); if (!el) return; el.textContent = !T.isNative() ? "" : (entitled || cachedEntitled() ? "Subscribed" : codeOk() && !IOS ? "Access code active" : T.trialOk() && !IOS ? "Test: " + T.trialDaysLeft() + " days left" : "Not subscribed"); el.hidden = !T.isNative(); }
   // gate: own jobs need a subscription; the sample job is always free
   var baseAddFiles = window.addFiles;
   window.addFiles = function (files) { if (needsPlan()) return showPaywall("Adding your own drawings needs a subscription."); return baseAddFiles(files); };
@@ -115,7 +119,7 @@
     var ai = document.createElement("button"); ai.className = "btn"; ai.textContent = "AI settings";
     ai.onclick = function () { openDialog('<div class="dlg-h"><h3>AI settings</h3></div><div class="dlg-b" id="aiDlg" style="padding:0"></div><div class="dlg-f"><button class="btn" data-close>Close</button></div>'); document.getElementById("aiDlg").innerHTML = aiSettingsHtml(); wireAiSettings(); };
     btns.insertBefore(ai, btns.firstChild);
-    if (T.isNative()) { var sub = document.createElement("button"); sub.className = "btn"; sub.textContent = "Subscription"; sub.onclick = function () { entitled ? toast("Your subscription is active. Manage it in Google Play.") : showPaywall(); }; btns.insertBefore(sub, btns.firstChild); }
+    if (T.isNative()) { var sub = document.createElement("button"); sub.className = "btn"; sub.textContent = "Subscription"; sub.onclick = function () { if (!entitled) return showPaywall(); var s = store(); if (s && s.manageSubscriptions) s.manageSubscriptions(PLAT()); else toast("Your subscription is active. Manage it in " + STORE + "."); }; btns.insertBefore(sub, btns.firstChild); }
     renderPlan();
   }
 
