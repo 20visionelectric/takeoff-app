@@ -402,7 +402,7 @@ body.simple .adv{display:none!important}
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/pdf-lib.min.js"></script>
 <script type="module">
-const V = "4.20.1", PDFJS_V = "4.10.38"; window.V = V;
+const V = "4.21.0", PDFJS_V = "4.10.38"; window.V = V;
 try{
   const lib = await import("./vendor/pdf.min.mjs");
   try{ globalThis.pdfjsWorker = await import("./vendor/pdf.worker.min.mjs"); }catch(e){ console.warn("pdf worker",e); }
@@ -1083,26 +1083,30 @@ function drawNow() {
     g.restore(); g.strokeStyle = "rgba(90,106,130,.7)"; g.lineWidth = 1.5 * px; g.setLineDash([6 * px, 4 * px]); g.strokeRect(e[0], e[1], e[2], e[3]); g.setLineDash([]);
   }
   // markups
-  for (const mk of P().markups.filter(m => m.page === pg.id && !m.fin && !(m.item && S.hidden.has(m.item)))) drawMarkup(g, mk, px, S.sel?.type === "markup" && S.sel.id === mk.id);
+  for (const mk of P().markups.filter(m => m.page === pg.id && !m.fin && !(m.item && S.hidden.has(m.item)))) { if (S.spot && !(mk.item && spotOn(mk.item))) { g.save(); g.globalAlpha = .12; drawMarkup(g, mk, px, false); g.restore(); continue; } drawMarkup(g, mk, px, S.sel?.type === "markup" && S.sel.id === mk.id); }
   // runs
   for (const r of P().runs.filter(r => r.page === pg.id && !r.fin)) {
     const it = itemOf(r.item); if (!it || S.hidden.has(it.id)) continue;
-    const on = S.activeItem === it.id || (S.sel?.type === "run" && S.sel.id === r.id);
-    g.strokeStyle = it.color; g.globalAlpha = .85; g.lineWidth = (on ? 5 : 3.5) * px; g.lineJoin = "round"; g.lineCap = "round";
+    const on = S.activeItem === it.id || (S.sel?.type === "run" && S.sel.id === r.id), dim = S.spot && !spotOn(it.id, r);
+    g.save(); if (dim) g.globalAlpha = .1; g.strokeStyle = it.color; g.globalAlpha = dim ? .1 : .85; g.lineWidth = (on ? 5 : 3.5) * px; g.lineJoin = "round"; g.lineCap = "round";
     g.beginPath(); r.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.globalAlpha = 1;
     for (const p of r.pts) { g.fillStyle = "#fff"; g.beginPath(); g.arc(p[0], p[1], 3.5 * px, 0, 7); g.fill(); g.strokeStyle = it.color; g.lineWidth = 1.5 * px; g.stroke(); }
     const mid = r.pts[Math.floor((r.pts.length - 1) / 2)], nx = r.pts[Math.floor((r.pts.length - 1) / 2) + 1] || mid;
-    label(g, (mid[0] + nx[0]) / 2, (mid[1] + nx[1]) / 2, (r.circuit ? r.circuit + " · " : "") + lenTxt(runLen(r, pg)), it.color, px);
+    if (!dim) label(g, (mid[0] + nx[0]) / 2, (mid[1] + nx[1]) / 2, (r.circuit ? r.circuit + " · " : "") + lenTxt(runLen(r, pg)), it.color, px);
+    g.restore();
   }
   // marks
   const R = (P().tick || 7) * px;
   for (const m of P().marks) {
     if (m.page !== pg.id) continue; const it = itemOf(m.item); if (!it || S.hidden.has(it.id)) continue;
     const on = S.activeItem === it.id, sel = S.sel?.type === "mark" && S.sel.id === m.id;
+    g.globalAlpha = S.spot && !spotOn(it.id) ? .1 : 1;
     g.beginPath(); g.arc(m.x, m.y, on ? R * 1.25 : R, 0, 7); g.fillStyle = it.color + (on ? "55" : "38"); g.fill();
     g.lineWidth = (sel ? 3 : 1.8) * px; g.strokeStyle = sel ? "#13203A" : it.color; g.stroke();
     g.beginPath(); g.moveTo(m.x - R * 0.45, m.y + R * 0.05); g.lineTo(m.x - R * 0.1, m.y + R * 0.4); g.lineTo(m.x + R * 0.5, m.y - R * 0.35); g.strokeStyle = it.color; g.lineWidth = 2 * px; g.stroke();
   }
+  g.globalAlpha = 1;
+  if (S.tool === "pick") for (const pk of S.picks || []) if (pk.page === pg.id) { g.strokeStyle = "#8E4EC6"; g.lineWidth = 2 * px; g.setLineDash([4 * px, 3 * px]); g.strokeRect(pk.box[0], pk.box[1], pk.box[2], pk.box[3]); g.setLineDash([]); }
   // maybes for active item
   const ai = S.activeItem && itemOf(S.activeItem);
   if (ai?.maybes?.length) for (const m of ai.maybes.filter(m => m.page === pg.id)) { g.setLineDash([3 * px, 3 * px]); g.strokeStyle = "#E9A800"; g.lineWidth = 2 * px; g.beginPath(); g.arc(m.x, m.y, R * 1.2, 0, 7); g.stroke(); g.setLineDash([]); }
@@ -1200,6 +1204,7 @@ function drawMarkup(g, mk, px, sel) {
     g.beginPath(); g.arc(cx, cy, r, 0, 7); g.fillStyle = "#13203A"; g.fill(); g.lineWidth = 2 * px; g.strokeStyle = "#fff"; g.stroke(); g.fillStyle = "#fff"; g.fillRect(cx - 6 * px, cy - 3.5 * px, 12 * px, 8 * px); g.beginPath(); g.arc(cx, cy + .5 * px, 2.6 * px, 0, 7); g.fillStyle = "#13203A"; g.fill();
     g.font = `bold ${10 * px}px system-ui,sans-serif`; g.fillStyle = "#13203A"; g.fillText("Photo " + n + (mk.note ? ": " + String(mk.note).slice(0, 40) : ""), cx + r + 3 * px, cy + 3.5 * px); }
   else if (mk.type === "zone" && mk.pts) drawZone(g, mk, px);
+  else if (mk.type === "line" && mk.pts) { g.beginPath(); mk.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); if (mk.closed) g.closePath(); g.stroke(); }
   else if (mk.type === "dim" && mk.pts?.length >= 2) drawDim(g, mk.pts[0], mk.pts[1], mk.color, px, mk.page ? P().pages.find(q => q.id === mk.page) : page());
   else if (mk.type === "callout" && mk.box) drawCallout(g, mk, px);
   else if (mk.type === "area" && mk.pts) { if (mk.deduct) g.setLineDash([6 * px, 4 * px]); g.globalAlpha = .18; g.beginPath(); mk.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill(); g.globalAlpha = 1; g.stroke(); const c = mk.pts.reduce((a, p) => [a[0] + p[0] / mk.pts.length, a[1] + p[1] / mk.pts.length], [0, 0]); label(g, c[0], c[1], (mk.room ? mk.room + " · " : "") + (mk.deduct ? "DEDUCT − " : "") + areaTxt(polyArea(mk.pts), page()) + " · " + lenTxt(realLen([...mk.pts, mk.pts[0]], page())) + " around", mk.color, px); }
@@ -1330,6 +1335,7 @@ function updHint() {
     aibox: `<b>Drag a box</b> around the part of the drawing you want to ask about.`,
     aisched: `<b>Drag a box</b> around the fixture, panel or equipment schedule.`,
     aipanel: `<b>Drag a box</b> around the whole panel schedule table.`,
+    pick: `<b>Drag a box</b> around one symbol of each kind you see (any order, any item). Then press <b>Sort into items</b>: the app groups them by look.`,
     schedsave: `<b>Drag a box</b> around a fixture, panel or equipment schedule, headings included. Then click any of its tags on the plans to see its row.`,
     finsched: `<b>Drag a box</b> around the room finish schedule, headings included (Room, Floor, Base, Wall, Ceiling).`,
     scale: `Pick a drawing scale above, or click two points of a known dimension to calibrate.`,
@@ -1371,7 +1377,7 @@ function onDown(e) {
   const r = cv().getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, [x, y] = toPt(sx, sy);
   ptr = { sx, sy, x, y, moved: false, panning: e.button === 1 || S.tool === "pan" || e.button === 2 || (S.tool === "select" && !hitAnything(x, y)) || spaceDown, px: S.panX, py: S.panY };
   if (ptr.panning) { cv().style.cursor = "grabbing"; return; }
-  if (["count", "legend", "exclude", "cloud", "rect", "highlight", "arrow", "callout", "aibox", "aisched", "aipanel", "schedsave", "finsched"].includes(S.tool)) S.draft = { kind: S.tool, box: [x, y, x, y] };
+  if (["count", "legend", "exclude", "cloud", "rect", "highlight", "arrow", "callout", "aibox", "aisched", "aipanel", "schedsave", "finsched", "pick"].includes(S.tool)) S.draft = { kind: S.tool, box: [x, y, x, y] };
   if (S.tool === "select") { const h = hitAnything(x, y); S.sel = h; if (h?.type === "markup") ptr.moveMk = { id: h.id, x, y, orig: JSON.stringify(itemMk(h.id)) }; renderSide(); draw(); }
 }
 const itemMk = (id) => P().markups.find(m => m.id === id);
@@ -1396,6 +1402,7 @@ function onUp(e) {
     const [x1, y1] = S.draft.box, bx = Math.min(x1, x), by = Math.min(y1, y), bw = Math.abs(x - x1), bh = Math.abs(y - y1), kind = S.draft.kind;
     const small = bw * S.zoom < 6 && bh * S.zoom < 6; S.draft = null;
     if (kind === "count") { if (small) return clickCount(x, y); return startTemplate(bx, by, bw, bh); }
+    if (kind === "pick") { if (small) { draw(); return; } return addPick(bx, by, bw, bh); }
     if (small) { if (kind === "exclude") { const i = (pg.excl || []).findIndex(e => x >= e[0] && x <= e[0] + e[2] && y >= e[1] && y <= e[1] + e[3]); if (i >= 0) { commit(); pg.excl.splice(i, 1); changed(); } } draw(); return; }
     if (kind === "legend") return startLegend(bx, by, bw, bh);
     if (kind === "schedsave") { setTool("select"); return saveSchedule(pg, bx, by, bw, bh); }
@@ -1439,9 +1446,9 @@ function finishDraft() {
     let it = itemOf(S.measureItem);
     if (!it) { it = newItem({ name: "#12 wire (branch circuit)", kind: "length", cat: "Conduit & wire" }); P().items.push(it); S.measureItem = it.id; }
     const sq = [d.pts[0]]; for (let i = 1; i < d.pts.length; i++) { const a = sq[sq.length - 1], b = d.pts[i]; if (Math.abs(a[0] - b[0]) > 0.5 && Math.abs(a[1] - b[1]) > 0.5) sq.push([b[0], a[1]]); sq.push(b); }
-    const devices = d.snaps.slice(1).filter(Boolean).length || d.pts.length - 1;
+    const devices = d.snaps.slice(1).filter(Boolean).length || d.pts.length - 1, raw = d.pts.map(p => [p[0], p[1]]);
     const n = P().runs.filter(r => r.circuit).length + 1;
-    commit(); P().runs.push({ id: uid(), item: it.id, page: pg.id, pts: sq, drops: devices, dropLen: S.dropLen ?? (P().units === "m" ? 3 : 10), circuit: "Circuit " + n, homerun: true });
+    commit(); P().runs.push({ id: uid(), item: it.id, page: pg.id, pts: sq, drops: devices, dropLen: S.dropLen ?? (P().units === "m" ? 3 : 10), circuit: "Circuit " + n, homerun: true, raw, route: "square" });
     S.draft = null; changed(); renderSubbar();
     const L = runLen(P().runs[P().runs.length - 1], pg); toast(`Circuit ${n}: ${devices} device${devices === 1 ? "" : "s"}, ${L == null ? "set the sheet scale to get the length" : lenTxt(L) + " of wire including drops and waste"}.`);
   } else if (d.kind === "area" && d.pts.length >= 3) { const ai = itemOf(S.areaItem); commit(); P().markups.push({ id: uid(), page: pg.id, type: "area", pts: d.pts, color: ai ? ai.color : S.markStyle.color, item: ai ? ai.id : undefined, deduct: ai && S.areaDeduct ? true : undefined, at: Date.now() }); S.draft = null; changed(); if (ai && !pg.scale) toast("Area saved. Set this sheet's scale to get its size."); }
@@ -1577,12 +1584,12 @@ function openPriceBook() {
    ${rows.length ? `<div style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left"><th style="padding:6px 8px">Item</th><th style="padding:6px">Unit $</th><th style="padding:6px">Labour h</th><th style="padding:6px">Materials</th><th></th></tr></thead><tbody>
    ${rows.map(r => `<tr style="border-top:1px solid var(--line)"><td style="padding:6px 8px">${esc(r.name)}${r.at && r.price != null && (Date.now() - r.at) / 86400000 > PRICE_DAYS() ? ` <span class="chip amber" style="font-size:10px;padding:0 4px" title="Price set ${Math.floor((Date.now() - r.at) / 86400000)} days ago">old</span>` : ""}</td><td style="padding:4px"><input class="inp num" style="width:86px" data-pbp="${esc(pbKey(r.name))}" type="number" step="0.01" value="${r.price ?? ""}"></td><td style="padding:4px"><input class="inp num" style="width:70px" data-pbl="${esc(pbKey(r.name))}" type="number" step="0.01" value="${r.labour ?? ""}"></td><td style="padding:6px" class="muted">${r.asm?.length ? r.asm.length + " parts" : "—"}</td><td style="padding:4px"><button class="btn ghost sm" data-pbdel="${esc(pbKey(r.name))}" title="Remove">${svgI("trash", 15)}</button></td></tr>`).join("")}
    </tbody></table></div>` : `<div class="muted">Empty for now. Open any item on a job, set its price, labour or materials, and leave "Save to my price book" ticked.</div>`}
-   <div class="row"><button class="btn sm" id="pbExp">Export CSV</button><label class="btn sm" for="pbImp">Import CSV</label><button class="btn sm" id="pbAsm" type="button" title="CSV: assembly, part, qty, unit, cost each, labour hours, folder">Import assemblies</button><input type="file" id="pbImp" accept=".csv,text/csv" hidden><span class="muted" style="font-size:12px">CSV columns: name, unit price, labour hours</span></div>
+   <div class="row"><button class="btn sm" id="pbExp">Export CSV</button><label class="btn sm" for="pbImp">Import CSV</label><button class="btn sm" id="pbAsm" type="button" title="CSV: assembly, part, qty, unit, cost each, labour hours, folder">Import assemblies</button><button class="btn sm" id="pbPacks" type="button" title="Box of 25, 250 ft spool, 10 ft stick: order in whole packs">Pack sizes</button><input type="file" id="pbImp" accept=".csv,text/csv" hidden><span class="muted" style="font-size:12px">CSV columns: name, unit price, labour hours</span></div>
    <label class="row" style="gap:6px;font-size:12.5px">Flag prices older than <input class="inp num" id="pbDays" type="number" min="1" step="1" style="width:64px" value="${PRICE_DAYS()}"> days</label></div>
    <div class="dlg-f"><button class="btn" data-close>Close</button><button class="btn primary" id="pbOk">Save</button></div>`);
   $("#pbOk").onclick = () => { const dd = +$("#pbDays").value; if (dd > 0 && dd !== PRICE_DAYS()) { CO.priceDays = dd; IDB.put("kv", "company", CO); } $$("[data-pbp]").forEach(i => { const e = PB[i.dataset.pbp]; if (e) { const np = i.value === "" ? null : +i.value; if (np !== e.price) e.at = Date.now(); e.price = np; } }); $$("[data-pbl]").forEach(i => { const e = PB[i.dataset.pbl]; if (e) e.labour = i.value === "" ? null : +i.value; }); pbSave(); closeDialog(); toast("Price book saved."); };
   $$("[data-pbdel]").forEach(b => b.onclick = () => { delete PB[b.dataset.pbdel]; pbSave(); openPriceBook(); });
-  $("#pbAsm").onclick = () => { closeDialog(); importAssemblies(); };
+  $("#pbAsm").onclick = () => { closeDialog(); importAssemblies(); }; $("#pbPacks").onclick = () => { closeDialog(); packsDialog(); };
   $("#pbExp").onclick = () => { const csv = "name,unit_price,labour_hours\n" + rows.map(r => [`"${String(r.name).replace(/"/g, '""')}"`, r.price ?? "", r.labour ?? ""].join(",")).join("\n"); saveFile("price-book.csv", new Blob([csv], { type: "text/csv" })); };
   $("#pbImp").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const t = await f.text(); const rows = [];
     for (const line of t.split(/\r?\n/).slice(1)) { const m = line.match(/^\s*(?:"((?:[^"]|"")*)"|([^,]*)),\s*([^,]*),\s*([^,]*)/); if (!m) continue; const name = (m[1] ?? m[2] ?? "").replace(/""/g, '"').trim(); if (!name) continue; const num = (v) => { v = String(v).replace(/[$\s]/g, ""); return v === "" || isNaN(+v) ? null : +v; }; rows.push({ name, price: num(m[3]), labour: num(m[4]) }); }
@@ -1837,17 +1844,17 @@ const CONDS = [["h12", "Ceilings over 12 ft (ladders)", 10], ["h20", "Work over 
 function condPct(q = P().quote) { return CONDS.reduce((a, [k, , v]) => a + ((q.conds || {})[k] ? (+((q.condV || {})[k] ?? v) || 0) : 0), 0); }
 function labF(q = P().quote) { return (+q.labourFactor || 0) + condPct(q); }
 function pkgSum(q = P().quote) { return (q.pkgs || []).reduce((a, x) => a + (+x.v || 0), 0) * (1 + (+q.pkgMk || 0) / 100); }
-function lineCost(it, qty) { const q = P().quote, pr = priceOf(it); const mat = pr != null ? qty * pr : 0; const hrs = it.labour != null ? qty * it.labour * (1 + labF(q) / 100) : 0; return { mat, matM: mat * (1 + (+q.markup || 0) / 100), hrs, lab: hrs * (+q.rate || 0) }; }
+function lineCost(it, qty) { const q = P().quote, pr = priceOf(it), lb = labOf(it); const mat = pr != null ? qty * pr : 0; const hrs = lb != null ? qty * lb * (it.shop ? 1 : 1 + labF(q) / 100) : 0; const rate = it.shop && +q.shopRate ? +q.shopRate : (+q.rate || 0); return { mat, matM: mat * (1 + (+q.markup || 0) / 100), hrs, lab: hrs * rate }; }
 function markupsOn(base) { const q = P().quote; const cont = base * (+q.contingency || 0) / 100, oh = (base + cont) * (+q.overhead || 0) / 100, pf = (base + cont + oh) * (+q.profit || 0) / 100, bond = (base + cont + oh + pf) * (+q.bond || 0) / 100; return { cont, oh, pf, bond, sell: base + cont + oh + pf + bond }; }
 function totals() {
   const q = P().quote, all = new Set(P().pages.map(p => p.id));
   const alts = P().items.filter(it => it.alt).map(it => { const qty = qtyOf(it, all), qr = it.kind !== "count" ? Math.ceil(qty) : qty, c = lineCost(it, qr); const sell = markupsOn(c.matM + c.lab).sell; return { it, qty: qr, unit: unitOf(it), sell, tax: sell * (+CO.hst || 0) / 100 }; }).filter(a => a.qty > 0);
-  const lines = P().items.filter(it => !it.alt).map(it => { const qty = qtyOf(it, all); const qr = it.kind !== "count" ? Math.ceil(qty) : qty; const pr = priceOf(it); return { it, qty: qr, unit: unitOf(it), price: pr, ext: pr != null ? qr * pr : null, hrs: it.labour != null ? qr * it.labour : null }; }).filter(l => l.qty > 0);
+  const lines = P().items.filter(it => !it.alt).map(it => { const qty = qtyOf(it, all); const qr = it.kind !== "count" ? Math.ceil(qty) : qty; const pr = priceOf(it); return { it, qty: qr, unit: unitOf(it), price: pr, ext: pr != null ? qr * pr : null, hrs: labOf(it) != null ? qr * labOf(it) : null }; }).filter(l => l.qty > 0);
   const mat = lines.reduce((a, l) => a + (l.ext || 0), 0), matM = mat * (1 + (+q.markup || 0) / 100);
-  const hrs = (q.labourMode === "crew" ? (+q.crew || 0) * (+q.days || 0) * (+q.hpd || 0) : lines.reduce((a, l) => a + (l.hrs || 0), 0)) * (1 + labF(q) / 100);
-  const pkg = pkgSum(q), lab = hrs * (+q.rate || 0), other = +q.other || 0, jc = (q.jc || []).reduce((a, x) => a + (+x.v || 0), 0), cost = matM + lab + other + pkg + jc; const mk = markupsOn(cost); const sub = mk.sell, tax = sub * (+CO.hst || 0) / 100;
+  const shopHrs = lines.filter(l => l.it.shop).reduce((a, l) => a + (l.hrs || 0), 0), fieldHrs = (q.labourMode === "crew" ? (+q.crew || 0) * (+q.days || 0) * (+q.hpd || 0) : lines.filter(l => !l.it.shop).reduce((a, l) => a + (l.hrs || 0), 0)) * (1 + labF(q) / 100), hrs = fieldHrs + shopHrs;
+  const pkg = pkgSum(q), lab = fieldHrs * (+q.rate || 0) + shopHrs * (+q.shopRate || +q.rate || 0), other = +q.other || 0, jc = (q.jc || []).reduce((a, x) => a + (+x.v || 0), 0), esc = escAmt(q, lab, matM), packX = q.packBid ? packExtra() * (1 + (+q.markup || 0) / 100) : 0, cost = matM + lab + other + pkg + jc + esc + packX; const mk = markupsOn(cost); const sub = mk.sell, tax = sub * (+CO.hst || 0) / 100;
   const k = cost > 0 ? sub / cost : 1;
-  return { lines, mat, matM, hrs, lab, other, jc, pkg, cost, ...mk, k, sub, tax, total: sub + tax, alts, unpriced: lines.filter(l => l.price == null).length };
+  return { lines, mat, matM, hrs, shopHrs, fieldHrs, lab, other, jc, esc, packX, pkg, cost, ...mk, k, sub, tax, total: sub + tax, alts, unpriced: lines.filter(l => l.price == null).length };
 }
 
 /* ------------------------- Side panels ------------------------- */
@@ -1866,8 +1873,8 @@ function renderTakeoff() {
     const its = items.filter(i => (p.keepOrder || i.cat === cat) && (!S.itemQ || (i.name + " " + (i.sys || "") + " " + (i.cc || "")).toLowerCase().includes(S.itemQ.toLowerCase()))); if (!its.length) continue;
     h += `<div class="cat"><div class="cat-h"><b>${cat}</b></div>` + its.map(it => {
       const q = qtyOf(it, sc), hid = S.hidden.has(it.id);
-      return `<div class="item ${S.activeItem === it.id ? "on" : ""} ${hid ? "hid" : ""} ${S.bulk ? "bmode" : ""} ${S.bulk && S.bsel.has(it.id) ? "bsel" : ""}" data-item="${it.id}">${S.bulk ? `<input type="checkbox" class="bchk" ${S.bsel.has(it.id) ? "checked" : ""} tabindex="-1" aria-label="Select ${esc(it.name)}">` : ""}<span class="dot" style="background:${it.color}"></span><span class="nm" title="${esc(it.name)}">${esc(it.name)}${priceOf(it) == null ? "" : ` <span class="muted num" style="font-size:11.5px">· ${money(priceOf(it))}</span>`}${it.asm?.length ? ` <span class="chip" style="font-size:10.5px;padding:0 5px">${it.asm.length} parts</span>` : ""}${it.alt ? ` <span class="chip amber" style="font-size:10.5px;padding:0 5px">alternate</span>` : ""}${priceOld(it) ? ` <span class="chip amber" style="font-size:10.5px;padding:0 5px" title="Price set ${priceAge(it)} days ago">old price</span>` : ""}${+it.addQty ? ` <span class="chip" style="font-size:10.5px;padding:0 5px" title="Extra quantity added by hand">+${fmt(it.addQty, 1)} extra</span>` : ""}</span><span class="q">${it.kind === "length" ? fmt(q, 0) : fmt(q)} <small class="muted">${unitOf(it)}</small></span>
-       <span class="acts"><button data-eye="${it.id}" title="${hid ? "Show" : "Hide"} on drawing">${svgI(hid ? "eyeoff" : "eye", 16)}</button>${it.kind === "count" && it.templates?.length ? `<button data-recount="${it.id}" title="Recount on all sheets">${svgI("redo", 16)}</button>` : ""}<button data-edit="${it.id}" title="Edit item">${svgI("edit", 16)}</button></span></div>`;
+      return `<div class="item ${S.activeItem === it.id ? "on" : ""} ${hid ? "hid" : ""} ${S.bulk ? "bmode" : ""} ${S.bulk && S.bsel.has(it.id) ? "bsel" : ""}" data-item="${it.id}">${S.bulk ? `<input type="checkbox" class="bchk" ${S.bsel.has(it.id) ? "checked" : ""} tabindex="-1" aria-label="Select ${esc(it.name)}">` : ""}<span class="dot" style="background:${it.color}"></span><span class="nm" title="${esc(it.name)}">${esc(it.name)}${priceOf(it) == null ? "" : ` <span class="muted num" style="font-size:11.5px">· ${money(priceOf(it))}</span>`}${it.asm?.length ? ` <span class="chip" style="font-size:10.5px;padding:0 5px">${it.asm.length} parts</span>` : ""}${it.alt ? ` <span class="chip amber" style="font-size:10.5px;padding:0 5px">alternate</span>` : ""}${priceOld(it) ? ` <span class="chip amber" style="font-size:10.5px;padding:0 5px" title="Price set ${priceAge(it)} days ago">old price</span>` : ""}${+it.addQty ? ` <span class="chip" style="font-size:10.5px;padding:0 5px" title="Extra quantity added by hand">+${fmt(it.addQty, 1)} extra</span>` : ""}${pbDiff(it) ? ` <span class="chip amber" style="font-size:10.5px;padding:0 5px" title="Price or labour changed by hand: differs from your price book">changed</span>` : ""}${it.guess ? ` <span class="chip amber" style="font-size:10.5px;padding:0 5px" title="Marked as a guess or allowance">guess</span>` : ""}${it.shop ? ` <span class="chip" style="font-size:10.5px;padding:0 5px" title="Built in the shop: shop labour rate">shop</span>` : ""}</span><span class="q">${it.kind === "length" ? fmt(q, 0) : fmt(q)} <small class="muted">${unitOf(it)}</small></span>
+       <span class="acts"><button data-spot="${it.id}" title="Spotlight: show only this item on the drawings" style="font-size:15px;line-height:1;${S.spot?.k === "item" && S.spot.v === it.id ? "color:var(--blue)" : ""}">◎</button><button data-eye="${it.id}" title="${hid ? "Show" : "Hide"} on drawing">${svgI(hid ? "eyeoff" : "eye", 16)}</button>${it.kind === "count" && it.templates?.length ? `<button data-recount="${it.id}" title="Recount on all sheets">${svgI("redo", 16)}</button>` : ""}<button data-edit="${it.id}" title="Edit item">${svgI("edit", 16)}</button></span></div>`;
     }).join("") + `</div>`;
   }
   h += `<div class="row"><button class="btn sm" id="addManual">+ Add item by hand</button></div>`;
@@ -1884,9 +1891,9 @@ function setDiff(a, b) {
 }
 function renderMarkups() {
   const el = $("#pane-markups"), mks = P().markups.filter(m => !m.fin);
-  const nm = { cloud: "Revision cloud", text: "Text note", arrow: "Arrow", dim: "Dimension", rect: "Box", highlight: "Highlight", stamp: "Stamp", area: "Area", zone: "Zone", callout: "Callout", photo: "Site photo" };
-  el.innerHTML = `<div class="row" style="justify-content:space-between"><b class="eyebrow">Markups list</b><span class="chip">${mks.length}</span></div>` +
-    (mks.length ? mks.map(mk => { const pg = P().pages.find(g => g.id === mk.page); const detail = mk.type === "zone" ? (mk.name || "") : mk.type === "dim" ? dimTxt(realLen(mk.pts, pg)) : mk.type === "area" ? areaTxt(polyArea(mk.pts), pg) + " · perimeter " + lenTxt(realLen([...mk.pts, mk.pts[0]], pg)) : (mk.text || ""); return `<div class="mk-row" data-mk="${mk.id}" style="${S.sel?.id === mk.id ? "background:var(--blue-soft)" : ""}"><span class="dot" style="background:${mk.color}"></span><span style="min-width:0"><b style="font-weight:600">${nm[mk.type]}</b> <span class="muted">· ${esc(pg?.name || "")}</span><br><span class="muted" style="font-size:12px">${esc(detail).slice(0, 80)}</span></span><button class="btn ghost sm" data-delmk="${mk.id}" title="Delete markup">${svgI("trash", 16)}</button></div>`; }).join("")
+  const nm = { cloud: "Revision cloud", text: "Text note", arrow: "Arrow", dim: "Dimension", rect: "Box", highlight: "Highlight", stamp: "Stamp", area: "Area", zone: "Zone", callout: "Callout", photo: "Site photo", line: "Line or shape" };
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><b class="eyebrow">Markups list</b><span class="chip">${mks.length}</span></div><div class="row"><button class="btn sm" id="mkPdfIn" type="button" title="Bring in the lines, shapes and clouds drawn in this sheet's PDF (by the architect or GC) so you can turn them into takeoff">Bring in this PDF's markups</button></div>` +
+    (mks.length ? mks.map(mk => { const pg = P().pages.find(g => g.id === mk.page); const detail = mk.type === "zone" ? (mk.name || "") : mk.type === "dim" ? dimTxt(realLen(mk.pts, pg)) : mk.type === "area" ? areaTxt(polyArea(mk.pts), pg) + " · perimeter " + lenTxt(realLen([...mk.pts, mk.pts[0]], pg)) : (mk.text || ""); return `<div class="mk-row" data-mk="${mk.id}" style="${S.sel?.id === mk.id ? "background:var(--blue-soft)" : ""}"><span class="dot" style="background:${mk.color}"></span><span style="min-width:0"><b style="font-weight:600">${nm[mk.type]}</b> <span class="muted">· ${esc(pg?.name || "")}</span><br><span class="muted" style="font-size:12px">${esc(detail).slice(0, 80)}</span></span>${["rect", "cloud", "highlight", "line", "dim", "arrow", "zone"].includes(mk.type) || (mk.type === "area" && !mk.item) ? `<button class="btn ghost sm" data-mk2t="${mk.id}" title="Use this markup for takeoff (run, area or count)">→ Takeoff</button>` : ""}<button class="btn ghost sm" data-delmk="${mk.id}" title="Delete markup">${svgI("trash", 16)}</button></div>`; }).join("")
       : `<p class="muted" style="margin:0;line-height:1.55">Clouds, notes, arrows, boxes, highlights, stamps and areas you draw show up here. They print on the marked-up drawings export.</p>`) +
     `<div class="cat"><div class="cat-h"><b>Runs</b></div>${P().runs.length ? P().runs.map(r => { const it = itemOf(r.item), pg = P().pages.find(g => g.id === r.page); return `<div class="mk-row" data-run="${r.id}"><span class="dot" style="background:${it?.color}"></span><span><b style="font-weight:600">${esc(it?.name || "Run")}</b> <span class="muted">· ${esc(pg?.name || "")}</span><br><span class="muted num" style="font-size:12px">${lenTxt(runLen(r, pg))} · ${bends(r.pts)} bends · ${r.drops || 0} drops</span></span><button class="btn ghost sm" data-editrun="${r.id}">Edit</button></div>`; }).join("") : `<p class="muted" style="margin:6px 0">No runs yet. Use <b>Run</b> to trace conduit or cable.</p>`}</div>`;
 }
@@ -1897,7 +1904,8 @@ function renderQuote() {
   el.innerHTML = `<div class="sumbar" style="grid-template-columns:1fr 1fr"><div class="sum"><div class="k">Quote total</div><div class="v">${money(t.total)}</div></div><div class="sum"><div class="k">Labour hours</div><div class="v">${fmt(t.hrs, 1)}</div></div></div>
    ${t.unpriced ? `<div class="warnbox">${t.unpriced} item${t.unpriced > 1 ? "s have" : " has"} no unit price. Add prices with the pencil in the Takeoff list.</div>` : ""}
    ${(() => { const old = t.lines.filter(l => priceOld(l.it)); return old.length ? `<div class="warnbox" style="flex-wrap:wrap"><span><b>${old.length}</b> price${old.length > 1 ? "s are" : " is"} more than ${PRICE_DAYS()} days old: ${old.slice(0, 4).map(l => esc(l.it.name)).join(", ")}${old.length > 4 ? "…" : ""}. Check them before sending.</span></div>` : ""; })()}
-   <div class="row"><button class="btn sm" id="qGaps" type="button">Check the bid for gaps</button></div>
+   ${(() => { const n = P().items.filter(pbDiff).length; return n ? `<div class="warnbox" style="flex-wrap:wrap"><span><b>${n}</b> line${n > 1 ? "s differ" : " differs"} from your price book (changed by hand).</span><span class="spacer"></span><button class="btn sm" id="qPbDiff" type="button">Review</button></div>` : ""; })()}
+   <div class="row" style="gap:6px"><button class="btn sm" id="qGaps" type="button">Check the bid for gaps</button><button class="btn sm" id="qSrc" type="button" title="How each quantity got there, and the biggest guesses by dollars">Where each number came from</button><button class="btn sm adv" id="qBill" type="button" title="Billing stages with holdback and invoice PDFs">Progress billing</button></div>
    ${bidHtml()}
    <div class="adv" style="display:contents">${copiesHtml()}</div>
    <fieldset ${P().locked ? "disabled" : ""} style="display:contents">
@@ -1907,10 +1915,12 @@ function renderQuote() {
    <div class="eyebrow">Labour</div>
    <label class="field"><span>Labour from</span><select class="inp" data-q="labourMode"><option value="items" ${q.labourMode === "items" ? "selected" : ""}>Hours per item (from the takeoff)</option><option value="crew" ${q.labourMode === "crew" ? "selected" : ""}>Crew size × days</option></select></label>
    <div class="grid2">${f("crew", "Crew size", "number", 'min="0"')}${f("days", "Working days", "number", 'min="0" step="0.5"')}${f("hpd", "Hours per day", "number", 'min="0"')}${f("rate", "Labour rate $/h (internal)", "number", 'min="0" step="0.01"')}</div>
+   <div class="grid2 adv"><label class="field"><span>Labour units for</span><select class="inp" data-q="labSet"><option value="">Standard (commercial)</option>${LABSETS().map(x => `<option value="${esc(x.id)}" ${q.labSet === x.id ? "selected" : ""}>${esc(x.n)} (${x.pct}%)</option>`).join("")}</select></label>${P().items.some(i => i.shop) || +q.shopRate ? f("shopRate", "Shop labour rate $/h (prefab)", "number", 'min="0" step="0.01"') : `<div class="field"><span>&nbsp;</span><button class="btn sm" id="qLabSets" type="button">Edit job types…</button></div>`}</div>
    <div class="grid2">${f("labourFactor", "Labour difficulty % (height, access, occupied site)", "number", 'step="1"')}${f("markup", "Material markup %", "number", 'step="0.5"')}</div>
    <details class="adv" ${S.condOpen ? "open" : ""} id="condBox" style="border:1px solid var(--line);border-radius:8px;padding:8px 10px"><summary style="cursor:pointer;font-weight:600">Job conditions${condPct(q) ? ` · +${condPct(q)}% labour` : ""}</summary>
     <p class="muted" style="margin:6px 0;font-size:12px">Tick what applies to this job. Each one adds labour time. The % are starting points: change them to match your crew.</p>
     ${CONDS.map(([k, l, v]) => `<div class="row" style="gap:6px"><label class="row" style="gap:6px;flex:1;min-width:0"><input type="checkbox" data-cond="${k}" ${(q.conds || {})[k] ? "checked" : ""}> ${l}</label><input class="inp" data-condv="${k}" type="number" step="1" value="${(q.condV || {})[k] ?? v}" style="width:64px" aria-label="${l} %"><span class="muted">%</span></div>`).join("")}</details>
+   ${escHtml(q, t)}
    ${specHtml(q)}
    ${jcHtml(q)}
    <div class="grid2">${f("other", "Other costs $", "number", 'step="0.01"')}${f("otherLbl", "Other costs label")}</div>
@@ -1921,8 +1931,9 @@ function renderQuote() {
    <div class="eyebrow">Bid markups (internal, not shown to the client)</div>
    <div class="grid2">${f("contingency", "Contingency %", "number", 'step="0.5"')}${f("overhead", "Overhead %", "number", 'step="0.5"')}${f("profit", "Profit %", "number", 'step="0.5"')}${f("bond", "Bond %", "number", 'step="0.1"')}</div>
    </div><label class="row" style="gap:6px"><input type="checkbox" data-q="showUnitPrices" ${q.showUnitPrices ? "checked" : ""}> Show unit prices on the client quote</label>
+   ${(CO.packs || []).length || P().items.some(i => +i.pack > 1) ? `<label class="row adv" style="gap:6px"><input type="checkbox" data-q="packBid" ${q.packBid ? "checked" : ""}> Price whole packs (adds the leftover in each pack to the bid)</label>` : ""}
    </fieldset>
-   <table class="t"><tr><td>Materials (with markup)</td><td class="r num">${money(t.matM)}</td></tr><tr><td>Labour${labF(q) ? ` (incl. ${labF(q)}% difficulty and conditions)` : ""}</td><td class="r num">${money(t.lab)}</td></tr>${t.pkg ? `<tr><td>Supplier and sub quotes</td><td class="r num">${money(t.pkg)}</td></tr>` : ""}${t.jc ? `<tr><td>Job costs (permits, rentals, fees)</td><td class="r num">${money(t.jc)}</td></tr>` : ""}${t.other ? `<tr><td>${esc(q.otherLbl || "Other")}</td><td class="r num">${money(t.other)}</td></tr>` : ""}${t.cont ? `<tr><td>Contingency</td><td class="r num">${money(t.cont)}</td></tr>` : ""}${t.oh ? `<tr><td>Overhead</td><td class="r num">${money(t.oh)}</td></tr>` : ""}${t.pf ? `<tr><td>Profit</td><td class="r num">${money(t.pf)}</td></tr>` : ""}${t.bond ? `<tr><td>Bond</td><td class="r num">${money(t.bond)}</td></tr>` : ""}<tr><td>Subtotal</td><td class="r num">${money(t.sub)}</td></tr><tr><td>${esc(CO.taxName)} ${CO.hst}%</td><td class="r num">${money(t.tax)}</td></tr><tr><td><b>Total</b></td><td class="r num"><b>${money(t.total)}</b></td></tr></table>
+   <table class="t"><tr><td>Materials (with markup)</td><td class="r num">${money(t.matM)}</td></tr><tr><td>Labour${labF(q) ? ` (incl. ${labF(q)}% difficulty and conditions)` : ""}${t.shopHrs ? `<br><span class="muted" style="font-size:12px">Field ${fmt(t.fieldHrs, 1)} h · shop ${fmt(t.shopHrs, 1)} h</span>` : ""}</td><td class="r num">${money(t.lab)}</td></tr>${t.esc ? `<tr><td>Wage and price increases</td><td class="r num">${money(t.esc)}</td></tr>` : ""}${t.packX ? `<tr><td>Whole packs (leftover)</td><td class="r num">${money(t.packX)}</td></tr>` : ""}${t.pkg ? `<tr><td>Supplier and sub quotes</td><td class="r num">${money(t.pkg)}</td></tr>` : ""}${t.jc ? `<tr><td>Job costs (permits, rentals, fees)</td><td class="r num">${money(t.jc)}</td></tr>` : ""}${t.other ? `<tr><td>${esc(q.otherLbl || "Other")}</td><td class="r num">${money(t.other)}</td></tr>` : ""}${t.cont ? `<tr><td>Contingency</td><td class="r num">${money(t.cont)}</td></tr>` : ""}${t.oh ? `<tr><td>Overhead</td><td class="r num">${money(t.oh)}</td></tr>` : ""}${t.pf ? `<tr><td>Profit</td><td class="r num">${money(t.pf)}</td></tr>` : ""}${t.bond ? `<tr><td>Bond</td><td class="r num">${money(t.bond)}</td></tr>` : ""}<tr><td>Subtotal</td><td class="r num">${money(t.sub)}</td></tr><tr><td>${esc(CO.taxName)} ${CO.hst}%</td><td class="r num">${money(t.tax)}</td></tr><tr><td><b>Total</b></td><td class="r num"><b>${money(t.total)}</b></td></tr></table>
    ${t.alts.length ? `<div class="eyebrow">Alternates (priced separately)</div><table class="t">${t.alts.map(a => `<tr><td>${esc(a.it.name)} <span class="muted">${fmt(a.qty)} ${a.unit}</span></td><td class="r num">add ${money(a.sell)}</td></tr>`).join("")}</table>` : ""}
    <div class="adv" style="display:contents">${bidSummaryHtml(t)}
    ${changeOrderHtml()}</div>
@@ -2077,11 +2088,10 @@ async function exportChangeOrder() {
   saveFile(slug(p.name) + "-change-order.xlsx", await buildXlsx([{ name: "Change Order", cols: [36, 7, 10, 12, 11, 14], rows: s1 }]));
 }
 async function exportRFQ() {
-  const p = P(), rows = takeoffRows(), H = (a) => a.map(v => ({ v, s: "head" })); const mats = {};
-  for (const r of rows) { if (r.it.asm?.length) for (const m of r.it.asm.filter(partOn)) { const k = (m.n || "") + "|" + (m.u || ""); (mats[k] ||= { n: m.n, u: m.u, q: 0 }).q += (+m.q || 0) * r.q; } else { const k = r.it.name + "|" + r.unit; (mats[k] ||= { n: r.it.name, u: r.unit, q: 0 }).q += r.q; } }
-  const s1 = [[{ v: "Request for pricing", s: "title" }], [(CO.company || "") + (CO.phone ? " · " + CO.phone : "") + (CO.email ? " · " + CO.email : "")], ["Project: " + p.name + (p.quote.site ? " · " + p.quote.site : "")], ["Please quote the following and return by: ____________"], [], H(["Material", "Qty", "Unit", "Your unit price", "Extended", "Lead time / notes"])];
-  for (const e of Object.values(mats).sort((a, b) => String(a.n).localeCompare(String(b.n)))) s1.push([e.n, Math.ceil(e.q * 100) / 100, e.u || "", "", "", ""]);
-  saveFile(slug(p.name) + "-price-request.xlsx", await buildXlsx([{ name: "Price Request", cols: [40, 10, 7, 15, 13, 28], rows: s1 }]));
+  const p = P(), H = (a) => a.map(v => ({ v, s: "head" })), ml = matList(), anyPk = ml.some(e => e.pk);
+  const s1 = [[{ v: "Request for pricing", s: "title" }], [(CO.company || "") + (CO.phone ? " · " + CO.phone : "") + (CO.email ? " · " + CO.email : "")], ["Project: " + p.name + (p.quote.site ? " · " + p.quote.site : "")], ["Please quote the following and return by: ____________"], [], H(["Material", "Qty", "Unit", ...(anyPk ? ["Order (whole packs)"] : []), "Your unit price", "Extended", "Lead time / notes"])];
+  for (const e of ml) s1.push([e.n, e.q, e.u || "", ...(anyPk ? [e.pk ? `${e.packs} x ${e.pk.u} (${fmt(e.order)})` : ""] : []), "", "", ""]);
+  saveFile(slug(p.name) + "-price-request.xlsx", await buildXlsx([{ name: "Price Request", cols: [40, 10, 7, ...(anyPk ? [24] : []), 15, 13, 28], rows: s1 }]));
 }
 
 /* ------------------------- AI panel ------------------------- */
@@ -2203,6 +2213,12 @@ function editItem(id) {
    <div class="adv" style="display:contents">${colsEditHtml(it)}</div>
    <label class="field"><span>Extra quantity not on the drawings (${esc(unitOf(it))}, added to the total)</span><input class="inp" id="eAdd" type="number" step="any" value="${it.addQty ?? ""}" placeholder="e.g. 2 spare, or a whole quick-quote line"></label>
    <label class="row" style="gap:6px"><input type="checkbox" id="eAlt" ${it.alt ? "checked" : ""}> Price as an alternate (shown separately, not in the base bid)</label>
+   <label class="row" style="gap:6px"><input type="checkbox" id="eGuess" ${it.guess ? "checked" : ""}> This quantity is a guess or allowance (flagged in "Where each number came from")</label>
+   <details class="adv" ${it.shop || it.pack || it.labSets ? "open" : ""} style="border:1px solid var(--line);border-radius:8px;padding:8px 10px"><summary style="cursor:pointer;font-weight:600">Shop labour, packs and labour units by job type</summary>
+    <label class="row" style="gap:6px;margin-top:6px"><input type="checkbox" id="eShop" ${it.shop ? "checked" : ""}> Built in the shop (prefab): hours go to shop labour at the shop rate, not field</label>
+    <div class="grid2"><label class="field"><span>Sold in packs of (${esc(unitOf(it))})</span><input class="inp" id="ePack" type="number" min="0" step="1" value="${it.pack ?? ""}" placeholder="e.g. 25"></label><label class="field"><span>Pack name</span><input class="inp" id="ePackU" value="${esc(it.packU || "")}" placeholder="e.g. box of 25"></label></div>
+    <div class="eyebrow" style="margin-top:4px">Labour hours per ${esc(unitOf(it))} by job type (blank = standard × job type %)</div>
+    <div class="grid2">${LABSETS().map(x => `<label class="field"><span>${esc(x.n)}</span><input class="inp" data-els="${esc(x.id)}" type="number" step="0.01" min="0" value="${it.labSets?.[x.id] ?? ""}" placeholder="${it.labour != null ? fmt(it.labour * x.pct / 100, 2) : ""}"></label>`).join("")}</div></details>
    <label class="row" style="gap:6px"><input type="checkbox" id="ePB" checked> Save price, labour and materials to my price book (fills in on future jobs)</label>
    <label class="field"><span>Notes</span><textarea class="inp" id="eNotes" rows="2">${esc(it.notes || "")}</textarea></label></div>
    <div class="dlg-f"><button class="btn danger" id="eDel">Delete item</button><button class="btn" id="eMove" type="button" title="Move this item's takeoff to another item, or swap the material">Move / swap</button><span class="spacer"></span><button class="btn" data-close>Cancel</button>${it.kind === "count" && it.templates?.length ? '<button class="btn" id="eSaveCount">Save & recount</button>' : ""}<button class="btn primary" id="eSave">Save</button></div>`);
@@ -2215,7 +2231,7 @@ function editItem(id) {
   $("#asmAdd").onclick = () => { asm.push({ n: "", q: 1, u: "ea", c: "" }); asmPaint(); };
   if ($("#asmStart")) $("#asmStart").onclick = () => { asm = asmStarter(it).map(([n, q, u]) => ({ n, q, u, c: "" })); asmPaint(); };
   asmPaint();
-  const save = () => { commit(); it.asm = asm.filter(m => String(m.n || "").trim()); it.name = $("#eName").value.trim() || it.name; it.cat = $("#eCat").value; it.color = $("#eCol").value; const pr = $("#ePrice").value, lb = $("#eLab").value; if ((pr === "" ? null : +pr) !== it.price) it.priceAt = Date.now(); it.price = pr === "" ? null : +pr; it.labour = lb === "" ? null : +lb; it.notes = $("#eNotes").value; if ($("#eWaste")) it.waste = +$("#eWaste").value || 0; if ($("#eSens")) { it.sens = +$("#eSens").value; it.rotate = $("#eRot").checked; it.mirror = $("#eMir").checked; it.multiScale = $("#eMS").checked; } it.alt = $("#eAlt").checked; it.sys = $("#eSys").value.trim(); it.phase = $("#ePhase").value.trim(); it.cc = $("#eCC").value.trim(); it.mfr = $("#eMfr").value.trim(); it.model = $("#eModel").value.trim(); it.spec = $("#eSpec").value.trim(); { const ad = $("#eAdd").value; if (ad === "" || !+ad) delete it.addQty; else it.addQty = +ad; } if ($("#fRule")) { it.rule = $("#fRule").value; it.every = +$("#fEvery").value || 10; } if (cols().length) { it.cf = it.cf || {}; $$("[data-cf]").forEach(i => { const n = cols()[+i.dataset.cf]; if (i.value.trim()) it.cf[n] = i.value.trim(); else delete it.cf[n]; }); } if ($("#ePB").checked) pbRemember(it); closeDialog(); changed(); };
+  const save = () => { commit(); it.asm = asm.filter(m => String(m.n || "").trim()); it.name = $("#eName").value.trim() || it.name; it.cat = $("#eCat").value; it.color = $("#eCol").value; const pr = $("#ePrice").value, lb = $("#eLab").value; if ((pr === "" ? null : +pr) !== it.price) it.priceAt = Date.now(); it.price = pr === "" ? null : +pr; it.labour = lb === "" ? null : +lb; it.notes = $("#eNotes").value; if ($("#eWaste")) it.waste = +$("#eWaste").value || 0; if ($("#eSens")) { it.sens = +$("#eSens").value; it.rotate = $("#eRot").checked; it.mirror = $("#eMir").checked; it.multiScale = $("#eMS").checked; } it.alt = $("#eAlt").checked; it.guess = $("#eGuess").checked || undefined; it.shop = $("#eShop").checked || undefined; { const pk = +$("#ePack").value; if (pk > 1) { it.pack = pk; it.packU = $("#ePackU").value.trim() || undefined; } else { delete it.pack; delete it.packU; } const ls = {}; $$("[data-els]").forEach(i => { if (i.value !== "") ls[i.dataset.els] = +i.value; }); if (Object.keys(ls).length) it.labSets = ls; else delete it.labSets; } it.sys = $("#eSys").value.trim(); it.phase = $("#ePhase").value.trim(); it.cc = $("#eCC").value.trim(); it.mfr = $("#eMfr").value.trim(); it.model = $("#eModel").value.trim(); it.spec = $("#eSpec").value.trim(); { const ad = $("#eAdd").value; if (ad === "" || !+ad) delete it.addQty; else it.addQty = +ad; } if ($("#fRule")) { it.rule = $("#fRule").value; it.every = +$("#fEvery").value || 10; } if (cols().length) { it.cf = it.cf || {}; $$("[data-cf]").forEach(i => { const n = cols()[+i.dataset.cf]; if (i.value.trim()) it.cf[n] = i.value.trim(); else delete it.cf[n]; }); } if ($("#ePB").checked) pbRemember(it); closeDialog(); changed(); };
   if ($("#fitAdd")) $("#fitAdd").onclick = () => { save(); const k = addFittings(it); changed(); toast(`${k.length} fitting items added under ${it.name}. Set their prices from the Takeoff list.`); };
   $("#cfAdd").onclick = () => { const n = $("#cfNew").value.trim(); if (!n) return; if (!cols().includes(n)) (P().cols ||= []).push(n); save(); editItem(it.id); };
   $("#eSave").onclick = save; $("#eMove").onclick = () => { closeDialog(); moveTakeoff([it.id]); };
@@ -2249,9 +2265,9 @@ function editRun(id) {
   const r = P().runs.find(x => x.id === id); if (!r) return; const runs = P().items.filter(i => i.kind === "length");
   openDialog(`<div class="dlg-h"><h3>Run details</h3></div><div class="dlg-b"><label class="field"><span>Run type</span><select class="inp" id="rItem">${runs.map(i => `<option value="${i.id}" ${i.id === r.item ? "selected" : ""}>${esc(i.name)}</option>`).join("")}</select></label>
    <div class="grid2"><label class="field"><span>Drops / risers</span><input class="inp" id="rDrops" type="number" min="0" value="${r.drops || 0}"></label><label class="field"><span>Length per drop (${P().units})</span><input class="inp" id="rDL" type="number" min="0" step="0.5" value="${r.dropLen ?? 10}"></label></div>
-   <p class="muted" style="margin:0">Traced: <b class="num">${lenTxt(realLen(r.pts, P().pages.find(g => g.id === r.page)))}</b> · ${bends(r.pts)} bends found · total with waste and drops <b class="num">${lenTxt(runLen(r, P().pages.find(g => g.id === r.page)))}</b></p>${panelCktOptions(r)}${splitRunHtml(r)}</div>
+   <p class="muted" style="margin:0">Traced: <b class="num">${lenTxt(realLen(r.pts, P().pages.find(g => g.id === r.page)))}</b> · ${bends(r.pts)} bends found · total with waste and drops <b class="num">${lenTxt(runLen(r, P().pages.find(g => g.id === r.page)))}</b></p>${routeHtml(r)}${panelCktOptions(r)}${splitRunHtml(r)}</div>
    <div class="dlg-f"><button class="btn danger" id="rDel">Delete run</button><span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="rOk">Save</button></div>`);
-  $("#rOk").onclick = () => { commit(); if ($("#rPanel")) { r.panel = $("#rPanel").value || undefined; const c = linkedCkt(r); if (c && !r.circuit) r.circuit = c.ckt; } r.item = $("#rItem").value; r.drops = +$("#rDrops").value || 0; r.dropLen = +$("#rDL").value || 0; closeDialog(); changed(); };
+  $("#rOk").onclick = () => { commit(); if ($("#rPanel")) { r.panel = $("#rPanel").value || undefined; const c = linkedCkt(r); if (c && !r.circuit) r.circuit = c.ckt; } r.item = $("#rItem").value; if ($("#rRoute") && $("#rRoute").value !== (r.route || "square")) { r.route = $("#rRoute").value; r.pts = r.route === "straight" ? r.raw.map(p => [p[0], p[1]]) : sqRoute(r.raw); } r.drops = +$("#rDrops").value || 0; r.dropLen = +$("#rDL").value || 0; closeDialog(); changed(); };
   $("#rDel").onclick = () => { commit(); P().runs = P().runs.filter(x => x !== r); closeDialog(); changed(); };
   if ($("#spGo")) $("#spGo").onclick = () => splitRun(r, +$("#spAt").value, $("#spTo").value);
 }
@@ -2292,7 +2308,7 @@ async function openProjectById(id) {
   openProject(p);
 }
 async function openProject(p, { fresh = false } = {}) {
-  S.proj = p; p.markups ||= []; p.trade ||= "electrical"; CATS = TRADES[p.trade].cats.slice(); S.areaItem = null; S.pageIdx = 0; S.activeItem = null; S.hidden = new Set(); S.scope = "all"; S.undo = []; S.redo = [];
+  S.proj = p; S.spot = null; S.picks = []; $("#spotBar")?.remove(); $("#pickBar")?.remove(); p.markups ||= []; p.trade ||= "electrical"; CATS = TRADES[p.trade].cats.slice(); S.areaItem = null; S.pageIdx = 0; S.activeItem = null; S.hidden = new Set(); S.scope = "all"; S.undo = []; S.redo = [];
   $("#home").hidden = true; $("#app").hidden = false; $("#pname").value = p.name;
   renderToolbar(); setTool(p.items.length ? "select" : "count"); sizeCanvas(); renderSheets(); switchTab("takeoff");
   setSave(p.sample ? "Practice — not saved" : (fresh ? "" : "Saved"));
@@ -2517,7 +2533,7 @@ async function saveFile(name, blob) {
 function exportPages() { return S.exportScope === "scope" ? pagesInScope() : new Set(P().pages.map(g => g.id)); }
 function takeoffRows() {
   const all = exportPages();
-  return catsAll(P().items).flatMap(cat => P().items.filter(i => i.cat === cat).map(it => { const q = qtyOf(it, all); const qq = it.kind !== "count" ? Math.ceil(q) : q; const pr = priceOf(it); return { cat, it, q: qq, unit: unitOf(it), price: pr, ext: pr != null ? qq * pr : null, lab: it.labour, hrs: it.labour != null ? qq * it.labour : null }; })).filter(r => r.q > 0);
+  return catsAll(P().items).flatMap(cat => P().items.filter(i => i.cat === cat).map(it => { const q = qtyOf(it, all); const qq = it.kind !== "count" ? Math.ceil(q) : q; const pr = priceOf(it); const lb = labOf(it); return { cat, it, q: qq, unit: unitOf(it), price: pr, ext: pr != null ? qq * pr : null, lab: lb, hrs: lb != null ? qq * lb : null }; })).filter(r => r.q > 0);
 }
 /* --- XLSX --- */
 async function buildXlsx(sheets) {
@@ -2536,19 +2552,19 @@ async function buildXlsx(sheets) {
 }
 async function exportXlsx() {
   const p = P(), rows = takeoffRows(), t = totals(), H = (a) => a.map(v => ({ v, s: "head" }));
-  const s1 = [[{ v: CO.company + " — Material Takeoff", s: "title" }], [p.name + (p.quote.site ? " · " + p.quote.site : "")], ["Prepared " + new Date().toLocaleDateString("en-CA")], [], H(["Category", "Item", "Qty", "Unit", "Unit price", "Extended", "Labour h/unit", "Labour hours", "System", "Phase / area", "Cost code", "Manufacturer", "Model", ...cols()])];
-  for (const r of rows) s1.push([r.cat, r.it.name, r.q, r.unit, r.price != null ? { v: r.price, s: "money" } : "", r.ext != null ? { v: r.ext, s: "money" } : "", r.lab ?? "", r.hrs != null ? { v: Math.round(r.hrs * 100) / 100, s: "dec" } : "", r.it.sys || "", r.it.phase || "", r.it.cc || "", r.it.mfr || "", r.it.model || "", ...cols().map(c => (r.it.cf || {})[c] ?? "")]);
+  const s1 = [[{ v: CO.company + " — Material Takeoff", s: "title" }], [p.name + (p.quote.site ? " · " + p.quote.site : "")], ["Prepared " + new Date().toLocaleDateString("en-CA")], [], H(["Category", "Item", "Qty", "Unit", "Unit price", "Extended", "Labour h/unit", "Labour hours", "System", "Phase / area", "Cost code", "Manufacturer", "Model", ...cols(), "Where from"])];
+  for (const r of rows) s1.push([r.cat, r.it.name, r.q, r.unit, r.price != null ? { v: r.price, s: "money" } : "", r.ext != null ? { v: r.ext, s: "money" } : "", r.lab ?? "", r.hrs != null ? { v: Math.round(r.hrs * 100) / 100, s: "dec" } : "", r.it.sys || "", r.it.phase || "", r.it.cc || "", r.it.mfr || "", r.it.model || "", ...cols().map(c => (r.it.cf || {})[c] ?? ""), srcText(srcOf(r.it), r.it)]);
   s1.push([], [{ v: "Material total", s: "b" }, "", "", "", "", { v: t.mat, s: "bmoney" }, "", { v: Math.round(t.hrs * 100) / 100, s: "dec" }]);
   const s2 = [H(["Sheet", "Drawing set", "Item", "Qty", "Unit"])];
   for (const g of p.pages) for (const it of p.items) { const q = qtyOf(it, new Set([g.id])); if (q > 0) s2.push([g.name, docOf(g).set, it.name, it.kind !== "count" ? Math.ceil(q) : q, unitOf(it)]); }
   const s3 = [H(["Sheet", "Run type", "Traced length", "Bends", "Drops", "Total with waste & drops", "Unit"])];
   for (const r of p.runs) { const g = p.pages.find(x => x.id === r.page), it = itemOf(r.item), u = p.units === "m" ? 1 : M_PER_FT; const tl = realLen(r.pts, g), tt = runLen(r, g); s3.push([g?.name, (it?.name || "") + (r.circuit ? " (" + r.circuit + ")" : ""), tl != null ? +(tl / u).toFixed(1) : "no scale", bends(r.pts), r.drops || 0, tt != null ? +(tt / u).toFixed(1) : "", p.units]); }
-  const mats = {}; for (const r of rows) for (const m of (r.it.asm || []).filter(partOn)) { const k = (m.n || "") + "|" + (m.u || ""); const e = mats[k] ||= { n: m.n, u: m.u, q: 0, c: m.c }; e.q += (+m.q || 0) * r.q; }
-  const s4 = [H(["Material", "Qty", "Unit", "Unit cost", "Extended"])]; for (const e of Object.values(mats).sort((a, b) => String(a.n).localeCompare(String(b.n)))) { const q = Math.ceil(e.q * 100) / 100; s4.push([e.n, q, e.u || "", e.c !== "" && e.c != null ? { v: +e.c, s: "money" } : "", e.c !== "" && e.c != null ? { v: q * e.c, s: "money" } : ""]); }
+  const ml = matList(rows).filter(e => !e.it || e.pk), anyPk = ml.some(e => e.pk), hasAsm = rows.some(r => r.it.asm?.length);
+  const s4 = [H(["Material", "Qty", "Unit", "Unit cost", "Extended", ...(anyPk ? ["Packs to order", "Order qty", "Left over"] : [])])]; if (hasAsm || anyPk) for (const e of ml) { const q = e.q; s4.push([e.n, q, e.u || "", e.c !== "" && e.c != null ? { v: +e.c, s: "money" } : "", e.c !== "" && e.c != null ? { v: q * e.c, s: "money" } : "", ...(anyPk ? (e.pk ? [e.packs + " x " + e.pk.u, e.order, e.left] : ["", "", ""]) : [])]); }
   const sheets = [{ name: "Material Takeoff", cols: [18, 34, 9, 7, 12, 13, 13, 13, 16, 16, 12, 16, 16], rows: s1 }, { name: "By Sheet", cols: [22, 20, 34, 9, 7], rows: s2 }, { name: "Runs", cols: [22, 30, 14, 8, 8, 22, 7], rows: s3 }];
-  if (s4.length > 1) sheets.splice(1, 0, { name: "Material List", cols: [36, 10, 7, 12, 13], rows: s4 });
+  if (s4.length > 1) sheets.splice(1, 0, { name: "Material List", cols: [36, 10, 7, 12, 13, 22, 11, 10], rows: s4 });
   const bs = [H(["Bid summary", "Amount"])]; const add = (k, v) => bs.push([k, { v: Math.round(v * 100) / 100, s: "money" }]);
-  add("Materials (with markup)", t.matM); add("Labour (" + fmt(t.hrs, 1) + " h)", t.lab); for (const x of p.quote.jc || []) if (+x.v) add("Job cost: " + (x.n || "Other"), +x.v); if (t.other) add(p.quote.otherLbl || "Other", t.other); for (const x of p.quote.pkgs || []) if (+x.v) add("Quote: " + (x.n || "Package") + (x.f ? " (" + x.f + ")" : ""), +x.v * (1 + (+p.quote.pkgMk || 0) / 100)); if (t.cont) add("Contingency", t.cont); if (t.oh) add("Overhead", t.oh); if (t.pf) add("Profit", t.pf); if (t.bond) add("Bond", t.bond); add("Subtotal", t.sub); add((CO.taxName || "Tax") + " " + CO.hst + "%", t.tax); bs.push([{ v: "TOTAL", s: "b" }, { v: Math.round(t.total * 100) / 100, s: "bmoney" }]);
+  add("Materials (with markup)", t.matM); add("Labour (" + fmt(t.hrs, 1) + " h" + (t.shopHrs ? ": field " + fmt(t.fieldHrs, 1) + ", shop " + fmt(t.shopHrs, 1) : "") + ")", t.lab); if (t.esc) add("Wage and price increases", t.esc); if (t.packX) add("Whole packs (leftover)", t.packX); for (const x of p.quote.jc || []) if (+x.v) add("Job cost: " + (x.n || "Other"), +x.v); if (t.other) add(p.quote.otherLbl || "Other", t.other); for (const x of p.quote.pkgs || []) if (+x.v) add("Quote: " + (x.n || "Package") + (x.f ? " (" + x.f + ")" : ""), +x.v * (1 + (+p.quote.pkgMk || 0) / 100)); if (t.cont) add("Contingency", t.cont); if (t.oh) add("Overhead", t.oh); if (t.pf) add("Profit", t.pf); if (t.bond) add("Bond", t.bond); add("Subtotal", t.sub); add((CO.taxName || "Tax") + " " + CO.hst + "%", t.tax); bs.push([{ v: "TOTAL", s: "b" }, { v: Math.round(t.total * 100) / 100, s: "bmoney" }]);
   for (const a of t.alts) add("Alternate: " + a.it.name, a.sell);
   if (labF(p.quote)) bs.push(["Labour difficulty and job conditions", labF(p.quote) + "%"]); if (+p.quote.area) { bs.push(["Building area", p.quote.area + " sq ft"]); add("Sell price per sq ft", t.sub / p.quote.area); }
   sheets.push({ name: "Bid Summary", cols: [40, 16], rows: bs });
@@ -2690,6 +2706,7 @@ async function exportMarkedPdf() {
     for (const m of p.marks.filter(x => x.page === g.id)) { const it = itemOf(m.item); if (!it) continue; cx.beginPath(); cx.arc(m.x, m.y, 6 * px, 0, 7); cx.fillStyle = it.color + "40"; cx.fill(); cx.lineWidth = 1.6 * px; cx.strokeStyle = it.color; cx.stroke(); }
     // legend strip of counts for this sheet
     const counts = p.items.map(it => [it, qtyOf(it, new Set([g.id]))]).filter(x => x[1] > 0);
+    await stampLogo(c);
     const img = await doc.embedJpg(await (await toBlob(c, "image/jpeg", .85)).arrayBuffer());
     const pw = g.w, ph = g.h + 26 + Math.ceil(counts.length / 4) * 14; const pp = doc.addPage([pw, ph]);
     pp.drawImage(img, { x: 0, y: ph - g.h, width: g.w, height: g.h });
@@ -2732,8 +2749,9 @@ async function runExport(x) {
 /* ------------------------- Settings ------------------------- */
 function openSettings() {
   const f = (k, l) => `<label class="field"><span>${l}</span><input class="inp" data-co="${k}" value="${esc(CO[k] ?? "")}"></label>`;
-  openDialog(`<div class="dlg-h"><h3>Company details</h3></div><div class="dlg-b"><p class="muted" style="margin:0">These print on every quote and export.</p>${f("company", "Company name")}${f("contact", "Contact name and title")}<div class="grid2">${f("phone", "Phone")}${f("email", "Email")}</div>${f("address", "Address")}<div class="grid2">${f("licence", "Licence no. (e.g. ECRA/ESA, TSSA, trade licence)")}${f("taxName", "Tax name")}</div>${f("hst", "Tax rate %")}</div>
+  openDialog(`<div class="dlg-h"><h3>Company details</h3></div><div class="dlg-b"><p class="muted" style="margin:0">These print on every quote and export.</p>${f("company", "Company name")}${f("contact", "Contact name and title")}<div class="grid2">${f("phone", "Phone")}${f("email", "Email")}</div>${f("address", "Address")}<div class="grid2">${f("licence", "Licence no. (e.g. ECRA/ESA, TSSA, trade licence)")}${f("taxName", "Tax name")}</div>${f("hst", "Tax rate %")}<div class="row" style="gap:6px"><button class="btn sm" type="button" id="coLogo">Logo on drawing PDFs…</button><button class="btn sm" type="button" id="coPacks">Pack sizes…</button><button class="btn sm" type="button" id="coLabSets">Labour units by job type…</button></div></div>
    <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="coSave">Save</button></div>`);
+  $("#coLogo").onclick = logoSettings; $("#coPacks").onclick = packsDialog; $("#coLabSets").onclick = labSetsDialog;
   $("#coSave").onclick = async () => { $$("[data-co]").forEach(i => CO[i.dataset.co] = i.dataset.co === "hst" ? +i.value || 0 : i.value); await IDB.put("kv", "company", CO); Cloud.putSettings({ company: CO }); closeDialog(); renderSide(); toast("Company details saved."); };
 }
 
@@ -2766,7 +2784,7 @@ S.bulk = false; S.bsel = new Set();
 function bulkBar() {
   if (!S.bulk) return "";
   const n = S.bsel.size;
-  return `<div class="bulkbar"><b>${n} selected</b><button class="btn sm" data-bk="all" type="button">All</button><button class="btn sm" data-bk="none" type="button">None</button><span class="spacer"></span><button class="btn sm primary" data-bk="edit" type="button" ${n ? "" : "disabled"}>Edit together</button><button class="btn sm" data-bk="move" type="button" ${n ? "" : "disabled"}>Move / swap</button><button class="btn sm ghost" data-bk="done" type="button">Done</button></div>`;
+  return `<div class="bulkbar"><b>${n} selected</b><button class="btn sm" data-bk="all" type="button">All</button><button class="btn sm" data-bk="none" type="button">None</button><span class="spacer"></span><button class="btn sm primary" data-bk="edit" type="button" ${n ? "" : "disabled"}>Edit together</button><button class="btn sm" data-bk="move" type="button" ${n ? "" : "disabled"}>Move / swap</button><button class="btn sm" data-bk="cjob" type="button" ${n ? "" : "disabled"} title="Copy these items and their takeoff into another job">Copy to another job</button><button class="btn sm ghost" data-bk="done" type="button">Done</button></div>`;
 }
 function bulkEdit() {
   const its = P().items.filter(i => S.bsel.has(i.id)); if (!its.length) return;
@@ -3270,13 +3288,13 @@ function autoHomeRuns() {
    <div style="max-height:30vh;overflow:auto;display:grid;gap:4px">${its.map(i => `<label class="row" style="gap:6px"><input type="checkbox" data-ahr="${i.id}" ${(a.items || []).includes(i.id) ? "checked" : ""}> ${esc(i.name)} <span class="muted">${by[i.id]} on this sheet</span></label>`).join("")}</div>
    <div class="grid2"><label class="field"><span>Devices per circuit</span><input class="inp num" id="ahrMax" type="number" min="1" max="60" value="${a.max || 8}"></label><label class="field"><span>Wire</span><select class="inp" id="ahrRun">${runs.map(r => `<option value="${r.id}" ${r.id === (a.run || dflt) ? "selected" : ""}>${esc(r.name)}</option>`).join("")}<option value="__new" ${runs.length ? "" : "selected"}>New: #12 wire (branch circuit)</option></select></label></div>
    <div class="grid2"><label class="field"><span>Drop per device (${P().units})</span><input class="inp num" id="ahrDrop" type="number" min="0" step="0.5" value="${S.dropLen ?? (P().units === "m" ? 3 : 10)}"></label><label class="field"><span>Extra at the panel, per circuit (${P().units})</span><input class="inp num" id="ahrPan" type="number" min="0" step="0.5" value="${a.pan ?? (P().units === "m" ? 1.5 : 5)}"></label></div>
-   <label class="field"><span>Circuit names start with</span><input class="inp" id="ahrPfx" value="${esc(a.pfx || "Circuit")}" placeholder="e.g. LP-2"></label></div>
+   <div class="grid2"><label class="field"><span>Circuit names start with</span><input class="inp" id="ahrPfx" value="${esc(a.pfx || "Circuit")}" placeholder="e.g. LP-2"></label><label class="field"><span>Routing</span><select class="inp" id="ahrRoute"><option value="square">Square: along walls and grid lines</option><option value="straight" ${a.route === "straight" ? "selected" : ""}>Straight: direct (in slab, under a floor)</option></select></label></div></div>
    <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ahrGo">Next: click the panel</button></div>`);
   $("#ahrGo").onclick = () => {
     const items = $$("[data-ahr]").filter(c => c.checked).map(c => c.dataset.ahr); if (!items.length) return toast("Tick at least one device.");
     let run = $("#ahrRun").value; if (run === "__new" || !itemOf(run)) { const it = newItem({ name: "#12 wire (branch circuit)", kind: "length", cat: "Conduit & wire" }); commit(); P().items.push(it); run = it.id; }
     S.dropLen = +$("#ahrDrop").value || 0;
-    const o = { items, max: Math.max(1, +$("#ahrMax").value || 8), pan: +$("#ahrPan").value || 0, pfx: $("#ahrPfx").value.trim() || "Circuit", run };
+    const o = { items, max: Math.max(1, +$("#ahrMax").value || 8), pan: +$("#ahrPan").value || 0, pfx: $("#ahrPfx").value.trim() || "Circuit", run, route: $("#ahrRoute").value };
     closeDialog(); S.measureItem = run; setTool("circuit"); S.autoHR = { ...o, pick: true }; toast("Now click the panel on the drawing. Esc to cancel.", [["Cancel", () => { S.autoHR.pick = false; }]]);
   };
 }
@@ -3298,7 +3316,7 @@ function autoHomeRunsAt(x, y) {
   groups.sort((g1, g2) => Math.min(...g1.map(m => man(m, P0))) - Math.min(...g2.map(m => man(m, P0))));
   for (const g of groups) {
     const rest = g.slice(), order = []; let at = P0; while (rest.length) { let bi = 0; rest.forEach((m, i) => { if (man(m, at) < man(rest[bi], at)) bi = i; }); at = rest.splice(bi, 1)[0]; order.push(at); }
-    k++; const r = { id: uid(), item: a.run, page: pg.id, pts: sq([[x, y], ...order.map(m => [m.x, m.y])]), drops: g.length, dropLen: S.dropLen ?? (P().units === "m" ? 3 : 10), panLen: a.pan || undefined, circuit: a.pfx === "Circuit" ? "Circuit " + k : a.pfx + "-" + k, homerun: true, auto: true };
+    k++; const raw = [[x, y], ...order.map(m => [m.x, m.y])]; const r = { id: uid(), item: a.run, page: pg.id, raw, route: a.route || "square", pts: a.route === "straight" ? raw.map(p => [p[0], p[1]]) : sq(raw), drops: g.length, dropLen: S.dropLen ?? (P().units === "m" ? 3 : 10), panLen: a.pan || undefined, circuit: a.pfx === "Circuit" ? "Circuit " + k : a.pfx + "-" + k, homerun: true, auto: true };
     P().runs.push(r); const L = runLen(r, pg); if (L == null) noScale = true; else tot += L;
   }
   changed(); renderSubbar();
@@ -3480,7 +3498,7 @@ function quickQuote() {
       if (P().locked) return lockGuard(); commit(); let n = 0;
       lines.forEach((l, i) => { const name = $(`[data-qqn="${i}"]`).value.trim(), qty = +$(`[data-qqq="${i}"]`).value; if (!name || !(qty > 0)) return;
         let it = P().items.find(x => pbKey(x.name) === pbKey(name)); if (!it) { const pb = PB[pbKey(name)]; it = newItem({ name, kind: ["count", "length", "area"].includes(l.kind) ? l.kind : (pb?.kind || "count"), cat: pb?.cat || CATS[0] }); P().items.push(it); }
-        it.addQty = (+it.addQty || 0) + qty; n++; });
+        it.addQty = (+it.addQty || 0) + qty; it.aiQty = (+it.aiQty || 0) + qty; n++; });
       closeDialog(); changed(); toast(`${n} lines added as extra quantities (shown as "+ extra" on each item). Change them in each item.`);
     };
   };
@@ -4302,6 +4320,343 @@ const inJob = () => !!S.proj && !$("#app").hidden;
 const needJob = (fn) => () => { if (!inJob()) return toast("Open a job first."); return fn(); };
 const clickId = (id) => () => { const el = document.getElementById(id); if (el) el.click(); };
 const EXPORTS = [["qdocx", "Quote (Word)"], ["qpdf", "Quote (PDF)"], ["txlsx", "Takeoff (Excel)"], ["tdocx", "Takeoff (Word)"], ["tpdf", "Takeoff (PDF)"], ["mpdf", "Marked-up drawings (PDF)"], ["rfq", "Supplier price request (Excel)"], ["sub", "Submittal package (Word)"], ["coxlsx", "Change order (Excel)"], ["handoff", "Won-job handoff package (Excel)"], ["qbo", "QuickBooks invoice (CSV)"]];
+/* ------------------------- Dec 3 update (v4.21.0): ideas from the Nov 29 – Dec 3 research ------------------------- */
+/* Labour units by job type: one set of labour units, adjusted per job type (or typed per item). */
+const LABSET_DEF = [{ id: "res", n: "Residential (new build)", pct: 80 }, { id: "reno", n: "Renovation / existing walls", pct: 125 }, { id: "svc", n: "Service work", pct: 140 }];
+const LABSETS = () => (CO.labSets?.length ? CO.labSets : LABSET_DEF);
+function labOf(it) {
+  const s = P()?.quote?.labSet; const own = s && it.labSets ? it.labSets[s] : null;
+  if (own != null && own !== "") return +own;
+  if (it.labour == null) return null; if (!s) return it.labour;
+  const d = LABSETS().find(x => x.id === s); return d ? it.labour * (+d.pct || 100) / 100 : it.labour;
+}
+function labSetsDialog() {
+  let L = JSON.parse(JSON.stringify(LABSETS()));
+  const paint = () => { $("#lsRows").innerHTML = L.map((x, i) => `<div class="row" style="gap:6px"><input class="inp" data-lsn="${i}" value="${esc(x.n)}" style="flex:1;min-width:0"><input class="inp num" data-lsp="${i}" type="number" step="1" min="1" value="${x.pct}" style="width:70px"><span class="muted">% of standard</span><button class="btn ghost sm" data-lsdel="${i}" type="button" title="Remove">${svgI("trash", 15)}</button></div>`).join(""); };
+  openDialog(`<div class="dlg-h"><h3>Labour units by job type</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Your item labour units are the standard (commercial) set. Each job type below uses them at the % shown, unless an item has its own units for that type (pencil → Labour units by job type). Pick the job type on the Quote tab; the whole bid switches at once.</p><div id="lsRows" style="display:grid;gap:6px"></div><div class="row"><button class="btn sm" id="lsAdd" type="button">+ Add job type</button></div></div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lsOk">Save</button></div>`);
+  paint();
+  $("#lsRows").oninput = (e) => { const d = e.target.dataset; if (d.lsn != null) L[+d.lsn].n = e.target.value; if (d.lsp != null) L[+d.lsp].pct = +e.target.value || 100; };
+  $("#lsRows").onclick = (e) => { const b = e.target.closest("[data-lsdel]"); if (b) { L.splice(+b.dataset.lsdel, 1); paint(); } };
+  $("#lsAdd").onclick = () => { L.push({ id: "t" + uid(), n: "New job type", pct: 100 }); paint(); };
+  $("#lsOk").onclick = async () => { CO.labSets = L.filter(x => x.n.trim()); await IDB.put("kv", "company", CO); closeDialog(); renderSide(); toast("Job types saved."); };
+}
+
+/* Labour and material escalation over the job's dates. */
+function escAmt(q, lab, mat) {
+  const s = Date.parse(q.jStart), e = Date.parse(q.jEnd); if (!(e > s)) return 0; let a = 0;
+  for (const x of q.esc || []) { const d = Date.parse(x.d); if (isNaN(d) || !+x.pct) continue; const f = clamp((e - Math.max(d, s)) / (e - s), 0, 1); a += (x.w === "mat" ? mat : lab) * (+x.pct / 100) * f; }
+  return a;
+}
+function escHtml(q, t) {
+  const rows = q.esc || [];
+  return `<details class="adv" ${S.escOpen ? "open" : ""} id="escBox" style="border:1px solid var(--line);border-radius:8px;padding:8px 10px"><summary style="cursor:pointer;font-weight:600">Wage and price increases during the job${t.esc ? ` · +${money(t.esc)}` : ""}</summary>
+   <p class="muted" style="margin:6px 0;font-size:12px">For jobs that run past a wage or price change (the yearly wage increase, a supplier increase). Hours are spread evenly over the job dates; the share worked after each date gets the increase, as its own line in the bid.</p>
+   <div class="grid2"><label class="field"><span>Job starts</span><input class="inp" type="date" data-q="jStart" value="${esc(q.jStart || "")}"></label><label class="field"><span>Job ends</span><input class="inp" type="date" data-q="jEnd" value="${esc(q.jEnd || "")}"></label></div>
+   ${rows.map((x, i) => `<div class="row" style="gap:6px"><select class="inp" data-esw="${i}" style="width:auto"><option value="lab" ${x.w !== "mat" ? "selected" : ""}>Labour</option><option value="mat" ${x.w === "mat" ? "selected" : ""}>Material</option></select><span class="muted">goes up</span><input class="inp num" data-esp="${i}" type="number" step="0.1" value="${x.pct ?? ""}" style="width:64px"><span class="muted">% on</span><input class="inp" data-esd="${i}" type="date" value="${esc(x.d || "")}" style="width:auto"><button class="btn ghost sm" data-esdel="${i}" type="button" title="Remove">${svgI("trash", 15)}</button></div>`).join("")}
+   <div class="row"><button class="btn sm" id="escAdd" type="button">+ Add an increase</button>${rows.length && !(Date.parse(q.jEnd) > Date.parse(q.jStart)) ? `<span class="muted" style="font-size:12px">Set the job start and end dates.</span>` : ""}</div></details>`;
+}
+
+/* Buy quantities in packs: round the material list up to whole packs. */
+const PACK_STARTERS = [{ m: "wire", size: 250, u: "250 ft spool" }, { m: "connector", size: 50, u: "box of 50" }, { m: "strap", size: 100, u: "box of 100" }, { m: "coupling", size: 50, u: "box of 50" }, { m: "wire nut", size: 100, u: "bag of 100" }, { m: "screw", size: 100, u: "box of 100" }, { m: "conduit", size: 10, u: "10 ft stick" }];
+function packFor(name, it) {
+  if (it && +it.pack > 1) return { size: +it.pack, u: it.packU || "pack of " + it.pack };
+  const n = String(name || "").toLowerCase(); for (const p of CO.packs || []) if (p.m && n.includes(String(p.m).toLowerCase()) && +p.size > 1) return { size: +p.size, u: p.u || "pack of " + p.size };
+  return null;
+}
+function matList(rows = takeoffRows()) {
+  const mats = {};
+  for (const r of rows) {
+    if (r.it.asm?.length) for (const m of r.it.asm.filter(partOn)) { const k = (m.n || "") + "|" + (m.u || ""); const e = mats[k] ||= { n: m.n, u: m.u, q: 0, c: m.c }; e.q += (+m.q || 0) * r.q; }
+    else { const k = r.it.name + "|" + r.unit; const e = mats[k] ||= { n: r.it.name, u: r.unit, q: 0, c: r.price, it: r.it }; e.q += r.q; }
+  }
+  return Object.values(mats).map(e => { e.q = Math.ceil(e.q * 100) / 100; e.pk = packFor(e.n, e.it); if (e.pk) { e.packs = Math.ceil(e.q / e.pk.size - 1e-9); e.order = e.packs * e.pk.size; e.left = Math.round((e.order - e.q) * 100) / 100; } return e; }).sort((a, b) => String(a.n).localeCompare(String(b.n)));
+}
+function packExtra() { return matList().reduce((a, e) => e.pk && e.c !== "" && e.c != null ? a + e.left * +e.c : a, 0); }
+function packsDialog() {
+  let L = JSON.parse(JSON.stringify(CO.packs || []));
+  const paint = () => { $("#pkRows").innerHTML = L.length ? L.map((x, i) => `<div class="row" style="gap:6px"><input class="inp" data-pm="${i}" value="${esc(x.m)}" placeholder="Name contains (e.g. connector)" style="flex:1;min-width:0"><input class="inp num" data-ps="${i}" type="number" min="2" step="1" value="${x.size}" style="width:70px" title="How many in one pack (in the item's unit)"><input class="inp" data-pu="${i}" value="${esc(x.u || "")}" placeholder="box of 50" style="width:120px"><button class="btn ghost sm" data-pdel="${i}" type="button" title="Remove">${svgI("trash", 15)}</button></div>`).join("") : `<p class="muted" style="margin:0">No pack sizes yet.</p>`; };
+  openDialog(`<div class="dlg-h"><h3>Pack sizes</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">How you buy things: a material whose name contains the words on the left is ordered in whole packs. The material list and supplier price request show packs to order and the leftover; the bid keeps the exact quantity unless you tick "Price whole packs" on the Quote tab. An item's own "Sold in packs of" (pencil) wins over this list.</p>
+   <div id="pkRows" style="display:grid;gap:6px"></div><div class="row"><button class="btn sm" id="pkAddRow" type="button">+ Add pack size</button>${L.length ? "" : `<button class="btn sm" id="pkStart" type="button">Start with common packs</button>`}</div></div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pkOk">Save</button></div>`);
+  paint();
+  $("#pkRows").oninput = (e) => { const d = e.target.dataset; if (d.pm != null) L[+d.pm].m = e.target.value; if (d.ps != null) L[+d.ps].size = +e.target.value || 0; if (d.pu != null) L[+d.pu].u = e.target.value; };
+  $("#pkRows").onclick = (e) => { const b = e.target.closest("[data-pdel]"); if (b) { L.splice(+b.dataset.pdel, 1); paint(); } };
+  $("#pkAddRow").onclick = () => { L.push({ m: "", size: 10, u: "" }); paint(); };
+  if ($("#pkStart")) $("#pkStart").onclick = () => { L = PACK_STARTERS.map(x => ({ ...x })); paint(); $("#pkStart").remove(); };
+  $("#pkOk").onclick = async () => { CO.packs = L.filter(x => String(x.m).trim() && +x.size > 1); await IDB.put("kv", "company", CO); closeDialog(); renderSide(); toast("Pack sizes saved."); };
+}
+
+/* Prices you changed by hand: lines whose price or labour differ from the price book. */
+function pbDiff(it) {
+  const e = PB[pbKey(it.name)]; if (!e) return null;
+  const dp = it.price != null && e.price != null && Math.abs(it.price - e.price) > 0.004, dl = it.labour != null && e.labour != null && Math.abs(it.labour - e.labour) > 1e-6;
+  return dp || dl ? { e, dp, dl } : null;
+}
+function changedPrices() {
+  const L = P().items.map(it => ({ it, d: pbDiff(it) })).filter(x => x.d);
+  if (!L.length) return toast("Every price and labour unit matches your price book.");
+  openDialog(`<div class="dlg-h"><h3>Prices you changed by hand</h3><span class="chip amber">${L.length}</span></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">These lines differ from your price book. Keep the ones you meant (a special price for this job) and put the rest back.</p>
+   <table class="t"><tr><th style="text-align:left">Item</th><th class="r">This bid</th><th class="r">Price book</th><th></th></tr>${L.map(({ it, d }) => `<tr><td>${esc(it.name)}</td><td class="r num">${d.dp ? money(it.price) : ""}${d.dl ? `<br><span class="muted">${fmt(it.labour, 2)} h</span>` : ""}</td><td class="r num">${d.dp ? money(d.e.price) : ""}${d.dl ? `<br><span class="muted">${fmt(d.e.labour, 2)} h</span>` : ""}</td><td class="r"><button class="btn sm" data-pbback="${it.id}" type="button">Back to price book</button></td></tr>`).join("")}</table></div>
+   <div class="dlg-f"><button class="btn" data-close>Close</button><button class="btn primary" id="pbBackAll" type="button">Put all back</button></div>`);
+  const back = (it) => { const d = pbDiff(it); if (!d) return; if (d.dp) { it.price = d.e.price; it.priceAt = d.e.at || Date.now(); } if (d.dl) it.labour = d.e.labour; };
+  $$("[data-pbback]").forEach(b => b.onclick = () => { if (P().locked) return lockGuard(); commit(); back(itemOf(b.dataset.pbback)); changed(); changedPrices(); });
+  $("#pbBackAll").onclick = () => { if (P().locked) return lockGuard(); commit(); L.forEach(x => back(x.it)); closeDialog(); changed(); toast(`${L.length} line${L.length > 1 ? "s" : ""} put back to the price book.`); };
+}
+
+/* Where each number came from. */
+const SRC_N = { auto: "Counted", manual: "Clicked by hand", text: "From a tag or text", copy: "Copied", spacing: "Copied at spacing" };
+const SRC_DRAW = new Set(["Counted", "Clicked by hand", "From a tag or text", "Copied", "Copied at spacing", "Measured", "From runs"]);
+function srcOf(it) {
+  const all = new Set(P().pages.map(g => g.id)), out = {};
+  if (it.kind === "count") { for (const m of P().marks) if (m.item === it.id) { const k = SRC_N[m.src] || "Counted"; out[k] = (out[k] || 0) + 1; } }
+  else { const q = qtyBase(it, all); if (q > 0) out[it.kind === "fit" ? "From runs" : "Measured"] = q; }
+  const ad = +it.addQty || 0; if (ad) { const ai = Math.min(+it.aiQty || 0, ad); if (ai) out["Added by AI"] = ai; if (ad - ai) out["Typed in"] = ad - ai; }
+  if (it.guess) { const tot = Object.values(out).reduce((a, v) => a + v, 0); return tot ? { "Guess / allowance": tot } : {}; }
+  return out;
+}
+function srcText(o, it) { return Object.entries(o).map(([k, v]) => `${k} ${fmt(it.kind === "length" || it.kind === "area" ? Math.ceil(v) : v)}`).join(" · "); }
+function sourcesData() {
+  const t = totals();
+  return t.lines.map(l => { const o = srcOf(l.it), tot = Object.values(o).reduce((a, v) => a + v, 0) || 1; const notDraw = Object.entries(o).filter(([k]) => !SRC_DRAW.has(k)).reduce((a, [, v]) => a + v, 0); const c = lineCost(l.it, l.qty), val = (c.matM + c.lab) * t.k; return { l, o, val, notDraw, gval: val * notDraw / tot }; });
+}
+function sourcesDialog(only = false) {
+  const D = sourcesData(), rows = only ? D.filter(d => d.notDraw > 0) : D, g = D.filter(d => d.gval > 0.5).sort((a, b) => b.gval - a.gval).slice(0, 10);
+  openDialog(`<div class="dlg-h"><h3>Where each number came from</h3></div><div class="dlg-b">
+   ${g.length ? `<div class="eyebrow">Biggest guesses (check these before you send)</div><table class="t">${g.map(d => `<tr><td>${esc(d.l.it.name)} <span class="muted">${esc(srcText(Object.fromEntries(Object.entries(d.o).filter(([k]) => !SRC_DRAW.has(k))), d.l.it))}</span></td><td class="r num">${money(d.gval)}</td></tr>`).join("")}</table>` : `<p class="muted" style="margin:0">Every quantity came from the drawings. Nothing typed in, guessed or added by AI.</p>`}
+   <label class="row" style="gap:6px"><input type="checkbox" id="srcOnly" ${only ? "checked" : ""}> Only lines that didn't come from the drawings</label>
+   <div style="max-height:44vh;overflow:auto"><table class="t"><tr><th style="text-align:left">Item</th><th style="text-align:left">Where from</th><th class="r">Qty</th><th class="r">Sell $</th></tr>${rows.map(d => `<tr><td>${esc(d.l.it.name)}</td><td style="font-size:12px">${esc(srcText(d.o, d.l.it)) || "-"}</td><td class="r num">${fmt(d.l.qty)} ${esc(d.l.unit)}</td><td class="r num">${money(d.val)}</td></tr>`).join("")}</table></div>
+   <p class="muted" style="margin:0;font-size:12px">Mark a line as a guess or allowance with the pencil (Edit item). Sell $ includes labour and your bid markups.</p></div>
+   <div class="dlg-f"><button class="btn" data-close>Close</button></div>`);
+  $("#srcOnly").onchange = (e) => sourcesDialog(e.target.checked);
+}
+
+/* Progress billing from the won bid, with the 10% holdback. */
+function billState() { const q = P().quote; q.bill ||= { hold: 10, co: true, stages: [{ n: "Deposit", pct: 10 }, { n: "Rough-in", pct: 40 }, { n: "Finish", pct: 40 }, { n: "Final", pct: 10 }] }; return q.bill; }
+function billContract(b = billState()) { const t = totals(), co = P().baseline && b.co ? coRows().reduce((a, r) => a + r.val, 0) : 0; return { base: t.sub, co, total: t.sub + co }; }
+function progressBilling() {
+  const b = billState(), c = billContract(b), hp = +b.hold || 0;
+  const billed = b.stages.filter(s => s.inv).reduce((a, s) => a + s.inv.amt, 0), held = b.stages.filter(s => s.inv).reduce((a, s) => a + s.inv.hold, 0), pctSum = b.stages.reduce((a, s) => a + (+s.pct || 0), 0);
+  openDialog(`<div class="dlg-h"><h3>Progress billing</h3></div><div class="dlg-b">
+   <div class="sumbar" style="grid-template-columns:1fr 1fr 1fr"><div class="sum"><div class="k">Contract (before tax)</div><div class="v" style="font-size:17px">${money(c.total)}</div></div><div class="sum"><div class="k">Billed</div><div class="v" style="font-size:17px">${money(billed)}</div></div><div class="sum"><div class="k">Left to bill</div><div class="v" style="font-size:17px">${money(c.total - billed)}</div></div></div>
+   <p class="muted" style="margin:0;font-size:12px">Quote subtotal ${money(c.base)}${P().baseline ? ` · change orders ${c.co >= 0 ? "+" : "−"}${money(Math.abs(billContract({ co: true }).co))}` : ""}. Holdback held so far: <b>${money(held)}</b>. Each invoice charges ${esc(CO.taxName || "tax")} on the stage amount and holds back ${hp}% until the holdback is released.</p>
+   <div class="grid2"><label class="field"><span>Holdback %</span><input class="inp num" id="biHold" type="number" min="0" step="0.5" value="${hp}"></label>${P().baseline ? `<label class="row" style="gap:6px;align-self:end"><input type="checkbox" id="biCo" ${b.co ? "checked" : ""}> Add the change orders to the contract</label>` : `<span class="muted" style="font-size:12px;align-self:end">Lock the bid on the Quote tab to bill change orders too.</span>`}</div>
+   <table class="t"><tr><th style="text-align:left">Stage</th><th class="r">% of contract</th><th class="r">Amount</th><th></th></tr>${b.stages.map((s, i) => `<tr><td><input class="inp" data-bn="${i}" value="${esc(s.n)}" ${s.inv ? "disabled" : ""}></td><td class="r"><input class="inp num" data-bp="${i}" type="number" step="0.5" min="0" value="${s.pct}" style="width:70px" ${s.inv ? "disabled" : ""}></td><td class="r num">${money(s.inv ? s.inv.amt : c.total * (+s.pct || 0) / 100)}</td><td class="r">${s.inv ? `<span class="chip blue" title="${new Date(s.inv.at).toLocaleDateString("en-CA")}">${esc(s.inv.no)}</span> <button class="btn sm" data-binv="${i}" type="button">PDF</button>` : `<button class="btn sm primary" data-binv="${i}" type="button">Invoice</button> <button class="btn ghost sm" data-bdel="${i}" type="button" title="Remove stage">${svgI("trash", 15)}</button>`}</td></tr>`).join("")}</table>
+   ${Math.abs(pctSum - 100) > 0.01 ? `<div class="warnbox">The stages add up to ${fmt(pctSum, 1)}%, not 100%.</div>` : ""}
+   <div class="row"><button class="btn sm" id="biAdd" type="button">+ Add stage</button><span class="spacer"></span>${held > 0 ? `<button class="btn sm" id="biRel" type="button">Holdback release invoice (${money(held)})</button>` : ""}</div></div>
+   <div class="dlg-f"><button class="btn" data-close>Close</button></div>`);
+  const save = () => { markDirty(); };
+  $("#biHold").onchange = (e) => { b.hold = +e.target.value || 0; save(); progressBilling(); };
+  if ($("#biCo")) $("#biCo").onchange = (e) => { b.co = e.target.checked; save(); progressBilling(); };
+  $$("[data-bn]").forEach(i => i.onchange = () => { b.stages[+i.dataset.bn].n = i.value; save(); });
+  $$("[data-bp]").forEach(i => i.onchange = () => { b.stages[+i.dataset.bp].pct = +i.value || 0; save(); progressBilling(); });
+  $$("[data-bdel]").forEach(x => x.onclick = () => { b.stages.splice(+x.dataset.bdel, 1); save(); progressBilling(); });
+  $("#biAdd").onclick = () => { b.stages.push({ n: "Stage " + (b.stages.length + 1), pct: 0 }); save(); progressBilling(); };
+  $$("[data-binv]").forEach(x => x.onclick = async () => { const s = b.stages[+x.dataset.binv]; if (!s.inv) { const amt = c.total * (+s.pct || 0) / 100; if (!(amt > 0)) return toast("Give this stage a % first."); const n = b.stages.filter(z => z.inv).length + 1; s.inv = { no: (P().quote.quoteNo || "INV") + "-" + n, at: Date.now(), amt, hold: amt * hp / 100, tax: amt * (+CO.hst || 0) / 100, contract: c.total }; save(); progressBilling(); } await invoicePdf(s); });
+  if ($("#biRel")) $("#biRel").onclick = async () => { const s = { n: "Holdback release", inv: { no: (P().quote.quoteNo || "INV") + "-HB", at: Date.now(), amt: held, hold: 0, tax: 0, release: true, contract: c.total } }; await invoicePdf(s); };
+}
+async function invoicePdf(s) {
+  const p = P(), q = p.quote, iv = s.inv, w = await pdfWriter(), { rgb } = w, b = billState();
+  w.page.drawRectangle({ x: 0, y: w.H - 92, width: w.W, height: 92, color: w.blue });
+  w.page.drawText(ascii(CO.company || "Invoice"), { x: w.M, y: w.H - 44, size: 22, font: w.B, color: rgb(1, 1, 1) });
+  w.page.drawText(ascii([CO.address, CO.phone, CO.email].filter(Boolean).join(" · ")), { x: w.M, y: w.H - 64, size: 9.5, font: w.F, color: rgb(1, 1, 1) });
+  w.y = w.H - 118; w.text(iv.release ? "INVOICE - HOLDBACK RELEASE" : "PROGRESS INVOICE", { bold: true, size: 16, after: 8 });
+  w.table([["Invoice no.", iv.no], ["Date", new Date(iv.at).toLocaleDateString("en-CA")], ["Bill to", [q.client, q.attn].filter(Boolean).join(", ") || "-"], ["Project", [p.name, q.site].filter(Boolean).join(" - ")], ["Quote no.", q.quoteNo || "-"], ["Stage", s.n]], [2400, 7680]);
+  const billedBefore = b.stages.filter(z => z.inv && z.inv.at < iv.at).reduce((a, z) => a + z.inv.amt, 0);
+  const due = iv.amt + iv.tax - iv.hold;
+  w.heading("Amount");
+  w.table(iv.release ? [["Holdback released", money(iv.amt)], ["Amount due", money(iv.amt)]] : [["Contract value (before tax)", money(iv.contract)], ["Billed before this invoice", money(billedBefore)], ["This stage: " + s.n, money(iv.amt)], [(CO.taxName || "Tax") + " " + (CO.hst || 0) + "%", money(iv.tax)], ["Less holdback " + (b.hold || 0) + "%", "-" + money(iv.hold)], ["Amount due", money(due)]], [7080, 3000], { right: [1], boldLast: true, size: 10.5 });
+  if (!iv.release) w.text(`Holdback of ${money(iv.hold)} is retained and payable on release under the Construction Act.`, { size: 9, color: w.grey });
+  if (q.pay) { w.heading("Payment terms"); w.text(q.pay); }
+  saveFile(slug(p.name) + "-invoice-" + slug(iv.no) + ".pdf", await w.save());
+}
+
+/* Copy at a set spacing: repeat the selected tick, run or markup at sheet scale. */
+function copyAtSpacing() {
+  const s = S.sel, pg = page(); if (!pg) return;
+  if (!s) return toast("Select a tick, run or markup first (Select tool, click it), then choose Copy at a set spacing.");
+  if (!pg.scale) return toast("Set this sheet's scale first, so the spacing is to scale.");
+  const u = P().units, d0 = u === "m" ? 2.4 : 8, o = S.spaceOpt || { n: 4, d: d0, dir: "r", rows: 1, rd: d0, rdir: "d" };
+  const dirs = (k) => [["r", "to the right"], ["l", "to the left"], ["d", "down"], ["u", "up"]].map(([v, l]) => `<option value="${v}" ${o[k] === v ? "selected" : ""}>${l}</option>`).join("");
+  openDialog(`<div class="dlg-h"><h3>Copy at a set spacing</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">For rows of light fixtures, sprinkler heads, parallel runs or repeated units. Copies are placed at this sheet's scale and added to the quantities.</p>
+   <div class="grid2"><label class="field"><span>Copies (not counting the one you picked)</span><input class="inp num" id="spN" type="number" min="1" max="200" value="${o.n}"></label><label class="field"><span>Every (${u})</span><input class="inp num" id="spD" type="number" min="0.1" step="0.1" value="${o.d}"></label></div>
+   <label class="field"><span>Direction</span><select class="inp" id="spDir">${dirs("dir")}</select></label>
+   <div class="grid2"><label class="field"><span>Rows (1 = a single row)</span><input class="inp num" id="spR" type="number" min="1" max="50" value="${o.rows}"></label><label class="field"><span>Rows apart (${u})</span><input class="inp num" id="spRD" type="number" min="0.1" step="0.1" value="${o.rd}"></label></div>
+   <label class="field"><span>Next rows go</span><select class="inp" id="spRDir">${dirs("rdir")}</select></label></div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="spGo">Make copies</button></div>`);
+  $("#spGo").onclick = () => {
+    if (P().locked) return lockGuard();
+    const v = { n: clamp(+$("#spN").value || 1, 1, 200), d: +$("#spD").value || 0, dir: $("#spDir").value, rows: clamp(+$("#spR").value || 1, 1, 50), rd: +$("#spRD").value || 0, rdir: $("#spRDir").value }; S.spaceOpt = v;
+    const toPts = (x) => (u === "m" ? x : x * M_PER_FT) / pg.scale.m, vec = (k, dd) => ({ r: [dd, 0], l: [-dd, 0], d: [0, dd], u: [0, -dd] })[k];
+    const a = vec(v.dir, toPts(v.d)), b = vec(v.rdir, toPts(v.rd)); let n = 0; commit();
+    const src = s.type === "mark" ? P().marks.find(m => m.id === s.id) : s.type === "run" ? P().runs.find(r => r.id === s.id) : P().markups.find(m => m.id === s.id); if (!src) return closeDialog();
+    for (let r = 0; r < v.rows; r++) for (let i = 0; i < v.n + 1; i++) {
+      if (!r && !i) continue; const dx = a[0] * i + b[0] * r, dy = a[1] * i + b[1] * r, c = JSON.parse(JSON.stringify(src)); c.id = uid();
+      if (s.type === "mark") { c.x += dx; c.y += dy; c.src = "spacing"; P().marks.push(c); }
+      else { if (c.pts) c.pts = c.pts.map(p => [p[0] + dx, p[1] + dy]); if (c.raw) c.raw = c.raw.map(p => [p[0] + dx, p[1] + dy]); if (c.box) c.box = [c.box[0] + dx, c.box[1] + dy, c.box[2] + dx, c.box[3] + dy]; (s.type === "run" ? P().runs : P().markups).push(c); }
+      n++;
+    }
+    closeDialog(); changed({ sheets: true }); toast(`${n} cop${n === 1 ? "y" : "ies"} placed. Ctrl+Z undoes.`);
+  };
+}
+
+/* Straight or square routing for circuits and home runs. */
+const sqRoute = (pts) => { const o = [pts[0]]; for (let i = 1; i < pts.length; i++) { const p = o[o.length - 1], b = pts[i]; if (Math.abs(p[0] - b[0]) > 0.5 && Math.abs(p[1] - b[1]) > 0.5) o.push([b[0], p[1]]); o.push(b); } return o; };
+function routeHtml(r) {
+  if (!r.raw) return ""; const pg = P().pages.find(g => g.id === r.page), alt = { ...r, pts: r.route === "straight" ? sqRoute(r.raw) : r.raw }, L = runLen(alt, pg);
+  return `<label class="field"><span>Routing</span><select class="inp" id="rRoute"><option value="square" ${r.route !== "straight" ? "selected" : ""}>Square: along walls and grid lines</option><option value="straight" ${r.route === "straight" ? "selected" : ""}>Straight: direct (in slab, under a floor)</option></select></label>${L != null ? `<p class="muted" style="margin:0;font-size:12px">${r.route === "straight" ? "Square" : "Straight"} routing would be ${lenTxt(L)} (now ${lenTxt(runLen(r, pg))}).</p>` : ""}`;
+}
+
+/* Spotlight one item, system, phase or circuit on the drawings. */
+function spotOn(itemId, run) {
+  const s = S.spot; if (!s) return true; if (s.k === "circuit") return !!run && run.circuit === s.v;
+  const it = itemOf(itemId); if (!it) return false;
+  return s.k === "item" ? it.id === s.v : s.k === "sys" ? (it.sys || "") === s.v : s.k === "phase" ? (it.phase || "") === s.v : s.k === "cat" ? it.cat === s.v : true;
+}
+function spotName(s) { return s.k === "item" ? itemOf(s.v)?.name || "item" : s.v || "(none)"; }
+function setSpot(s) { S.spot = s; const b = $("#spotBar"); if (b) b.remove(); if (s) { const el = document.createElement("div"); el.id = "spotBar"; el.className = "chip blue"; el.style.cssText = "position:absolute;top:108px;left:50%;transform:translateX(-50%);z-index:6;padding:5px 10px;font-size:13px;box-shadow:var(--shadow)"; el.innerHTML = `Spotlight: <b>${esc(spotName(s))}</b> <button class="linkbtn" type="button" id="spotX" style="margin-left:6px">Show all</button>`; $("#viewer").appendChild(el); $("#spotX").onclick = () => setSpot(null); } draw(); }
+function spotDialog() {
+  const its = P().items, uniq = (f) => [...new Set(its.map(f).filter(Boolean))], ck = [...new Set(P().runs.map(r => r.circuit).filter(Boolean))];
+  const opt = (k, l, vals, nm = (v) => v) => vals.length ? `<optgroup label="${l}">${vals.map(v => `<option value="${k}|${esc(v)}">${esc(nm(v))}</option>`).join("")}</optgroup>` : "";
+  openDialog(`<div class="dlg-h"><h3>Spotlight</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Show only one thing on the drawings; everything else fades. Good for checking "did I get every exit light?" or a clean screenshot.</p>
+   <select class="inp" id="spSel">${opt("item", "Item", its.map(i => i.id), (v) => itemOf(v).name)}${opt("cat", "Category", uniq(i => i.cat))}${opt("sys", "System", uniq(i => i.sys))}${opt("phase", "Phase / area", uniq(i => i.phase))}${opt("circuit", "Circuit", ck)}</select></div>
+   <div class="dlg-f">${S.spot ? `<button class="btn" id="spOff" type="button">Show all</button>` : ""}<span class="spacer"></span><button class="btn" data-close>Cancel</button><button class="btn primary" id="spOk">Spotlight</button></div>`);
+  if (S.spot) $("#spSel").value = S.spot.k + "|" + S.spot.v;
+  $("#spOk").onclick = () => { const [k, ...v] = $("#spSel").value.split("|"); closeDialog(); setSpot({ k, v: v.join("|") }); };
+  if ($("#spOff")) $("#spOff").onclick = () => { closeDialog(); setSpot(null); };
+}
+
+/* Turn markups into takeoff, and bring in the PDF's own markups. */
+function markupToTakeoff(id) {
+  const mk = itemMk(id); if (!mk) return; const pg = P().pages.find(g => g.id === mk.page);
+  const box = mk.box ? (() => { const [x1, y1, x2, y2] = mk.box; const x = Math.min(x1, x2), y = Math.min(y1, y2), X = Math.max(x1, x2), Y = Math.max(y1, y2); return [[x, y], [X, y], [X, Y], [x, Y]]; })() : null;
+  const closed = mk.type === "area" || mk.type === "zone" || (mk.type === "line" && mk.closed) || ["rect", "cloud", "highlight"].includes(mk.type), poly = mk.pts || box;
+  if (!poly || poly.length < 2) return toast("This markup can't be turned into takeoff.");
+  const kinds = [["length", closed ? "Run along its edges" : "Run along it"], ...(closed && poly.length >= 3 ? [["area", "Area inside it"]] : []), ["count", "One count at its centre"]];
+  const opts = (k) => P().items.filter(i => i.kind === k).map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join("") + `<option value="__new">+ New ${k === "length" ? "run" : k} item…</option>`;
+  openDialog(`<div class="dlg-h"><h3>Use this markup for takeoff</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Turns what is already drawn (yours, or the architect's markups brought in from the PDF) into quantities at this sheet's scale. The markup stays as it is.</p>
+   <label class="field"><span>Turn it into</span><select class="inp" id="mtK">${kinds.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+   <label class="field"><span>Item</span><select class="inp" id="mtI"></select></label><label class="field" id="mtNew" hidden><span>New item name</span><input class="inp" id="mtN" placeholder="e.g. 3/4in EMT"></label>${pg?.scale ? "" : `<div class="warnbox">This sheet has no scale yet: set it to get lengths and areas.</div>`}</div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="mtOk">Add to takeoff</button></div>`);
+  const upd = () => { $("#mtI").innerHTML = opts($("#mtK").value); $("#mtNew").hidden = $("#mtI").value !== "__new"; }; upd();
+  $("#mtK").onchange = upd; $("#mtI").onchange = () => { $("#mtNew").hidden = $("#mtI").value !== "__new"; };
+  $("#mtOk").onclick = () => {
+    if (P().locked) return lockGuard(); const k = $("#mtK").value; commit(); let it = itemOf($("#mtI").value);
+    if (!it) { const nm = $("#mtN").value.trim() || (k === "length" ? "Run from markup" : k === "area" ? "Area from markup" : "Count from markup"); it = newItem({ name: nm, kind: k, cat: k === "length" ? (CATS.find(c => /conduit|wire|pipe|duct|wall/i.test(c)) || CATS[0]) : k === "area" ? (CATS.find(c => /floor|ceiling|slab|wall/i.test(c) && catFor(nm) === CATS[0]) || (catFor(nm) !== CATS[0] ? catFor(nm) : CATS.includes("Other") ? "Other" : CATS[0])) : catFor(nm) }); P().items.push(it); }
+    if (k === "length") P().runs.push({ id: uid(), item: it.id, page: mk.page, pts: closed ? [...poly, poly[0]] : poly.map(p => [p[0], p[1]]), drops: 0, dropLen: 0, from: mk.id });
+    else if (k === "area") P().markups.push({ id: uid(), page: mk.page, type: "area", pts: poly.map(p => [p[0], p[1]]), color: it.color, item: it.id, at: Date.now() });
+    else { const c = centroid(poly); P().marks.push({ id: uid(), item: it.id, page: mk.page, x: c[0], y: c[1], src: "manual" }); }
+    closeDialog(); changed({ sheets: true }); toast(`Added to ${it.name}.`);
+  };
+}
+async function importPdfMarkups() {
+  const pg = page(), doc = pg && docOf(pg); if (!doc || doc.kind !== "pdf") return toast("Open a PDF sheet first.");
+  let ann = []; try { const pdf = await getPdf(doc), pp = await pdf.getPage(pg.index + 1), vp = pp.getViewport({ scale: 1 }); const cvt = (x, y) => vp.convertToViewportPoint(x, y);
+    const pairs = (a) => { if (!a) return []; if (a.length && typeof a[0] === "object" && !(a[0] instanceof Array) && a[0].x != null) return a.map(p => cvt(p.x, p.y)); const o = []; for (let i = 0; i + 1 < a.length; i += 2) o.push(cvt(a[i], a[i + 1])); return o; };
+    for (const a of await pp.getAnnotations()) {
+      const t = a.subtype, col = a.color ? "#" + [...a.color].map(v => (+v).toString(16).padStart(2, "0")).join("") : "#8E4EC6";
+      if (t === "Square" || t === "Circle") { const [x1, y1] = cvt(a.rect[0], a.rect[1]), [x2, y2] = cvt(a.rect[2], a.rect[3]); ann.push({ type: "line", closed: true, pts: [[x1, y1], [x2, y1], [x2, y2], [x1, y2]], color: col }); }
+      else if (t === "Line" && a.lineCoordinates) ann.push({ type: "line", pts: pairs(a.lineCoordinates), color: col });
+      else if ((t === "PolyLine" || t === "Polygon") && a.vertices) ann.push({ type: "line", closed: t === "Polygon", pts: pairs(a.vertices), color: col });
+      else if (t === "Ink" && a.inkLists) for (const l of a.inkLists) { const pts = pairs(l); if (pts.length >= 2) ann.push({ type: "line", pts: simplify ? simplify(pts, 1.2) : pts, color: col }); }
+    }
+  } catch (e) { return toast("Couldn't read this PDF's markups."); }
+  ann = ann.filter(a => a.pts?.length >= 2);
+  if (!ann.length) return toast("This sheet's PDF has no lines, shapes or clouds in it to bring in.");
+  commit(); const key = (a) => pg.id + JSON.stringify(a.pts.map(p => p.map(v => Math.round(v))));
+  const have = new Set(P().markups.filter(m => m.pdf).map(m => m.pdf)); let n = 0;
+  for (const a of ann) { const k = key(a); if (have.has(k)) continue; P().markups.push({ id: uid(), page: pg.id, type: "line", closed: a.closed || undefined, pts: a.pts, color: a.color, pdf: k, at: Date.now(), by: "PDF" }); n++; }
+  changed(); switchTab("markups"); toast(n ? `${n} markup${n > 1 ? "s" : ""} brought in from the PDF. Use the arrow on each to turn it into takeoff.` : "Those PDF markups are already here.");
+}
+
+/* Count first, sort later: box symbols of any kind, then the app groups them by look. */
+const PICK_N = 28;
+function pickVec(tp) { const c = document.createElement("canvas"); c.width = c.height = PICK_N; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, PICK_N, PICK_N); const s = grayToCanvas(unb64(tp.g), tp.w, tp.h), k = Math.min(PICK_N / tp.w, PICK_N / tp.h); x.drawImage(s, (PICK_N - tp.w * k) / 2, (PICK_N - tp.h * k) / 2, tp.w * k, tp.h * k); const d = x.getImageData(0, 0, PICK_N, PICK_N).data, v = new Float32Array(PICK_N * PICK_N); for (let i = 0; i < v.length; i++) v[i] = 255 - d[i * 4]; return v; }
+function vecSim(a, b) { let ma = 0, mb = 0; for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; } ma /= a.length; mb /= b.length; let n = 0, da = 0, db = 0; for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; n += x * y; da += x * x; db += y * y; } return da && db ? n / Math.sqrt(da * db) : 0; }
+function pickSim(a, b) { const ar = a.w / a.h, br = b.w / b.h; if (Math.max(ar, br) / Math.min(ar, br) > 1.6) return 0; return vecSim(a.v, b.v); }
+function startPicks() { S.picks = []; setTool("pick"); pickBar(); }
+function pickBar() {
+  $("#pickBar")?.remove(); if (S.tool !== "pick") return; const el = document.createElement("div"); el.id = "pickBar"; el.className = "pop"; el.style.cssText = "position:absolute;top:108px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;padding:6px 10px";
+  el.innerHTML = `<b>${S.picks.length}</b>&nbsp;picked <button class="btn sm primary" id="pkSort" type="button" ${S.picks.length ? "" : "disabled"}>Sort into items</button><button class="btn sm" id="pkCancel" type="button">Cancel</button>`; $("#viewer").appendChild(el);
+  $("#pkSort").onclick = () => sortPicks(); $("#pkCancel").onclick = () => { S.picks = []; setTool("select"); $("#pickBar")?.remove(); };
+}
+async function addPick(bx, by, bw, bh) {
+  const pg = page(); if (bw * bh <= 0) return; const tp = await captureTemplate(pg, bx, by, bw, bh);
+  if (tp.w * tp.h > 600 * 600) return toast("That box is too big. Drag tightly around one symbol.");
+  S.picks.push({ id: uid(), tp, v: pickVec(tp), w: tp.w, h: tp.h, page: pg.id, box: [bx, by, bw, bh] }); pickBar(); draw();
+}
+function groupPicks(picks) {
+  const groups = []; for (const p of picks) { let best = null, bs = 0.62; for (const g of groups) { const s = Math.max(...g.picks.map(q => pickSim(p, q))); if (s > bs) { bs = s; best = g; } } if (best) best.picks.push(p); else groups.push({ picks: [p] }); }
+  for (const g of groups) { let bi = null, bs = 0.62; for (const it of P().items.filter(i => i.kind === "count" && i.templates?.length)) for (const t of it.templates) { const s = pickSim(g.picks[0], { v: pickVec(t), w: t.w, h: t.h }); if (s > bs) { bs = s; bi = it; } } g.to = bi ? bi.id : ""; g.name = bi ? bi.name : ""; }
+  return groups;
+}
+function sortPicks(groups = groupPicks(S.picks)) {
+  const sel = (gi, pi) => `<select class="inp" data-pmv="${gi}:${pi}" style="width:auto;padding:2px 4px;font-size:11px">${groups.map((g, k) => `<option value="${k}" ${k === gi ? "selected" : ""}>Group ${k + 1}</option>`).join("")}<option value="new">New group</option></select>`;
+  openDialog(`<div class="dlg-h"><h3>Sort your picks into items</h3><span class="chip">${S.picks.length} picked · ${groups.length} group${groups.length > 1 ? "s" : ""}</span></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">The app grouped your picks by how they look. Move a wrong pick to another group, name each group (or add it to an item you already have), then count. Each group's picks all become symbol samples for its item.</p>
+   <div style="display:grid;gap:8px;max-height:52vh;overflow:auto">${groups.map((g, gi) => `<div style="border:1px solid var(--line);border-radius:8px;padding:8px"><div class="row" style="gap:6px;flex-wrap:wrap">${g.picks.map((p, pi) => `<span style="display:inline-grid;gap:2px;justify-items:center"><img src="${tplImg(p.tp)}" style="width:46px;height:46px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:5px" alt="Picked symbol">${sel(gi, pi)}</span>`).join("")}</div>
+     <div class="grid2" style="margin-top:6px"><label class="field"><span>Group ${gi + 1}: item</span><select class="inp" data-gto="${gi}"><option value="">New item</option>${P().items.filter(i => i.kind === "count").map(i => `<option value="${i.id}" ${g.to === i.id ? "selected" : ""}>Add to: ${esc(i.name)}</option>`).join("")}</select></label><label class="field"><span>Name for a new item</span><input class="inp" data-gnm="${gi}" value="${esc(g.to ? "" : g.name)}" placeholder="e.g. Duplex receptacle"></label></div></div>`).join("")}</div></div>
+   <div class="dlg-f"><button class="btn" data-close>Back to picking</button><span class="spacer"></span><button class="btn" id="psOne" type="button">Count this sheet</button><button class="btn primary" id="psAll" type="button">Count all sheets</button></div>`);
+  const read = () => { $$("[data-gto]").forEach(s => groups[+s.dataset.gto].to = s.value); $$("[data-gnm]").forEach(i => groups[+i.dataset.gnm].name = i.value.trim()); };
+  $$("[data-pmv]").forEach(s => s.onchange = () => { read(); const [gi, pi] = s.dataset.pmv.split(":").map(Number), p = groups[gi].picks.splice(pi, 1)[0]; if (s.value === "new") groups.push({ picks: [p], to: "", name: "" }); else groups[+s.value].picks.push(p); sortPicks(groups.filter(g => g.picks.length)); });
+  const go = async (all) => {
+    read(); if (P().locked) return lockGuard(); commit(); const made = [];
+    groups.forEach((g, gi) => { let it = itemOf(g.to); if (!it) { const nm = g.name || "Symbol group " + (gi + 1); it = newItem({ name: nm, kind: "count", cat: catFor(nm), templates: [] }); P().items.push(it); } it.templates = [...(it.templates || []), ...g.picks.map(p => p.tp)]; made.push(it); });
+    closeDialog(); S.picks = []; $("#pickBar")?.remove(); setTool("select"); changed();
+    for (const it of made) { const r = await countItem(it, all ? P().pages : [page()]); if (r) reportCount(it, r); }
+    changed({ sheets: true }); toast(`${made.length} item${made.length > 1 ? "s" : ""} counted on ${all ? "every sheet" : "this sheet"}.`);
+  };
+  $("#psOne").onclick = () => go(false); $("#psAll").onclick = () => go(true);
+}
+
+/* Copy takeoff to another job (repeat house models, phase 2, a re-bid). */
+async function copyToJob() {
+  const pre = S.bsel?.size ? [...S.bsel] : P().items.map(i => i.id);
+  const jobs = ((await IDB.all("projects")) || []).filter(p => p.id !== P().id && !p.deletedAt).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  if (!jobs.length) return toast("Make or open the other job first, then copy into it.");
+  openDialog(`<div class="dlg-h"><h3>Copy takeoff to another job</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Counts, runs and areas go onto the other job's sheets with the same sheet name (E-201 to E-201), still tied to the same items, prices and assemblies. Items the other job already has (same name) are reused. Quantities on sheets it doesn't have can go in as extra quantity instead.</p>
+   <label class="field"><span>Copy into</span><select class="inp" id="cjTo">${jobs.map(p => `<option value="${p.id}">${esc(p.name)} · ${p.pages?.length || 0} sheets</option>`).join("")}</select></label>
+   <div style="max-height:34vh;overflow:auto;display:grid;gap:4px">${P().items.map(i => `<label class="row" style="gap:6px"><input type="checkbox" data-cji="${i.id}" ${pre.includes(i.id) ? "checked" : ""}> ${esc(i.name)} <span class="muted">${fmt(qtyOf(i, new Set(P().pages.map(g => g.id))))} ${esc(unitOf(i))}</span></label>`).join("")}</div>
+   <label class="row" style="gap:6px"><input type="checkbox" id="cjExtra" checked> Sheets the other job doesn't have: add their quantities as extra quantity</label></div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="cjGo">Copy</button></div>`);
+  $("#cjGo").onclick = async () => {
+    const ids = new Set($$("[data-cji]").filter(c => c.checked).map(c => c.dataset.cji)); if (!ids.size) return toast("Tick at least one item.");
+    const tid = $("#cjTo").value, extra = $("#cjExtra").checked; closeDialog(); busy(true, "Copying takeoff", "");
+    try {
+      let tp = await IDB.get("projects", tid); try { const c = await Cloud.load(tid); if (c && (!tp || (c.updatedAt || 0) > (tp.updatedAt || 0))) tp = c; } catch (e) { }
+      if (!tp) throw new Error("not found"); tp.items ||= []; tp.marks ||= []; tp.runs ||= []; tp.markups ||= [];
+      const nm = (s) => String(s || "").trim().toLowerCase(), pageMap = {}; for (const g of P().pages) { const t = tp.pages.find(x => nm(x.name) === nm(g.name) && !x.joinedInto); if (t) pageMap[g.id] = t.id; }
+      const idMap = {}, src = P(), all = new Set(src.pages.map(g => g.id)); let moved = 0, extraN = 0;
+      for (const it of src.items.filter(i => ids.has(i.id))) { let t = tp.items.find(x => pbKey(x.name) === pbKey(it.name)); if (!t) { t = { ...JSON.parse(JSON.stringify(it)), id: "i" + uid(), maybes: [] }; delete t.parent; tp.items.push(t); } idMap[it.id] = t.id; }
+      for (const m of src.marks) if (idMap[m.item] && pageMap[m.page]) { tp.marks.push({ ...m, id: uid(), item: idMap[m.item], page: pageMap[m.page], src: "copy" }); moved++; }
+      for (const r of src.runs) if (idMap[r.item] && pageMap[r.page]) { tp.runs.push({ ...JSON.parse(JSON.stringify(r)), id: uid(), item: idMap[r.item], page: pageMap[r.page] }); moved++; }
+      for (const mk of src.markups) if (mk.item && idMap[mk.item] && pageMap[mk.page]) { tp.markups.push({ ...JSON.parse(JSON.stringify(mk)), id: uid(), item: idMap[mk.item], page: pageMap[mk.page] }); moved++; }
+      if (extra) for (const it of src.items.filter(i => ids.has(i.id))) { const off = new Set([...all].filter(id => !pageMap[id])); const q = off.size ? qtyBase(it, off) : 0; if (q > 0) { const t = tp.items.find(x => x.id === idMap[it.id]); t.addQty = (+t.addQty || 0) + (it.kind === "count" ? q : Math.ceil(q * 100) / 100); extraN++; } }
+      tp.updatedAt = Date.now(); await IDB.put("projects", tp.id, JSON.parse(JSON.stringify(tp))); try { await Cloud.save(tp); } catch (e) { }
+      busy(false); const sheets = Object.keys(pageMap).length;
+      toast(`Copied ${ids.size} item${ids.size > 1 ? "s" : ""} into ${tp.name}: ${moved} counts, runs and areas on ${sheets} matching sheet${sheets === 1 ? "" : "s"}${extraN ? `, ${extraN} as extra quantity` : ""}.`, [["Open it", () => openProjectById(tp.id)]]);
+    } catch (e) { busy(false); toast("Couldn't copy into that job."); }
+  };
+}
+
+/* Your logo on exported drawing PDFs. */
+function logoSettings() {
+  openDialog(`<div class="dlg-h"><h3>Your logo on drawing PDFs</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Prints on every sheet of the marked-up drawings export (for a GC, an inspector or a submittal). Set it once.</p>
+   <div class="row"><label class="btn sm" for="lgFile">${CO.logo ? "Change logo" : "Choose a logo (PNG or JPG)"}</label><input type="file" id="lgFile" accept="image/png,image/jpeg" hidden>${CO.logo ? `<img src="${CO.logo}" style="max-height:48px;max-width:160px;border:1px solid var(--line);border-radius:5px;background:#fff" alt="Your logo"><button class="btn ghost sm" id="lgDel" type="button">Remove</button>` : ""}</div>
+   <div class="grid2"><label class="field"><span>Corner</span><select class="inp" id="lgPos">${[["br", "Bottom right"], ["bl", "Bottom left"], ["tr", "Top right"], ["tl", "Top left"]].map(([v, l]) => `<option value="${v}" ${(CO.logoPos || "br") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label><label class="field"><span>Size (% of sheet width)</span><input class="inp num" id="lgSize" type="number" min="3" max="40" value="${CO.logoSize || 12}"></label></div>
+   <div class="grid2"><label class="field"><span>See-through (0 = solid)</span><input class="inp num" id="lgOp" type="number" min="0" max="90" step="5" value="${CO.logoSee ?? 0}"></label><label class="field"><span>Place it</span><select class="inp" id="lgUnder"><option value="">Over the drawing</option><option value="1" ${CO.logoUnder ? "selected" : ""}>Under the drawing (lines print on top)</option></select></label></div></div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lgOk">Save</button></div>`);
+  let img = CO.logo || null;
+  $("#lgFile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const bm = await createImageBitmap(f), k = Math.min(1, 800 / Math.max(bm.width, bm.height)), c = document.createElement("canvas"); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height); img = c.toDataURL("image/png"); toast("Logo ready: press Save."); };
+  if ($("#lgDel")) $("#lgDel").onclick = () => { img = null; $("#lgDel").previousElementSibling.remove(); $("#lgDel").remove(); };
+  $("#lgOk").onclick = async () => { CO.logo = img || undefined; CO.logoPos = $("#lgPos").value; CO.logoSize = clamp(+$("#lgSize").value || 12, 3, 40); CO.logoSee = clamp(+$("#lgOp").value || 0, 0, 90); CO.logoUnder = !!$("#lgUnder").value; await IDB.put("kv", "company", CO); closeDialog(); toast(CO.logo ? "Logo saved. It prints on the marked-up drawings export." : "Logo removed."); };
+}
+async function stampLogo(c) {
+  if (!CO.logo) return; const im = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = CO.logo; }); if (!im) return;
+  const cx = c.getContext("2d"), w = c.width * (CO.logoSize || 12) / 100, h = w * im.height / im.width, pad = c.width * 0.015, pos = CO.logoPos || "br";
+  const x = pos.includes("r") ? c.width - w - pad : pad, y = pos.includes("b") ? c.height - h - pad : pad;
+  cx.save(); cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalAlpha = 1 - (CO.logoSee || 0) / 100; if (CO.logoUnder) cx.globalCompositeOperation = "multiply"; cx.drawImage(im, x, y, w, h); cx.restore();
+}
+
 function menuDefs() {
   const tool = (t) => needJob(() => setTool(t));
   return [
@@ -4310,28 +4665,30 @@ function menuDefs() {
       ["Scan a paper drawing…", () => scanDrawing(), ""], ["Add a blank sheet", needJob(() => addBlankSheet()), ""], "-",
       ["Save now", needJob(() => saveNow().then(() => toast("Saved."))), "Ctrl+S"], ["Save as a job template…", needJob(() => runExport("tpl")), ""],
       ["Export", EXPORTS.map(([x, n]) => [n, needJob(() => runExport(x)), ""])], "-",
-      ["Company details…", () => openSettings(), ""], ["Price book…", () => openPriceBook(), ""], ["Recycle bin…", () => openBin(), ""], "-", ["All jobs", () => showHome(), ""]]],
+      ["Company details…", () => openSettings(), ""], ["Logo on drawing PDFs…", () => logoSettings(), ""], ["Price book…", () => openPriceBook(), ""], ["Recycle bin…", () => openBin(), ""], "-", ["All jobs", () => showHome(), ""]]],
     ["Edit", [
       ["Undo", needJob(undo), "Ctrl+Z"], ["Redo", needJob(redo), "Ctrl+Y"], "-", ["Delete selected", needJob(deleteSel), "Del"],
       ["Select", tool("select"), "V"], ["Pan", tool("pan"), "H"], "-",
       ["Edit several items together…", needJob(() => { if (!S.bsel?.size) { switchTab("takeoff"); return toast("Tick the items in the Takeoff list first, then choose Edit together."); } bulkEdit(); }), ""],
-      ["Put items in build order…", needJob(sortItems), ""], ["Find text on drawings…", needJob(findText), "Ctrl+F"]]],
+      ["Put items in build order…", needJob(sortItems), ""], ["Find text on drawings…", needJob(findText), "Ctrl+F"], "-",
+      ["Copy at a set spacing…", needJob(copyAtSpacing), ""], ["Copy takeoff to another job…", needJob(copyToJob), ""]]],
     ["View", [
       ["Fit the sheet", needJob(fit), "0"], ["Zoom in", needJob(() => zoomAt(1.25)), "+"], ["Zoom out", needJob(() => zoomAt(0.8)), "−"], "-",
       ["Grey drawings (takeoff stands out)", needJob(toggleGray), "", () => GRAY], ["Sheets panel", needJob(() => togglePane("rail")), "[", () => PANES.rail], ["Right panel", needJob(() => togglePane("side")), "]", () => PANES.side],
       ["Hide both panels", needJob(() => { const on = PANES.rail || PANES.side; togglePane("rail", !on); togglePane("side", !on); }), "F"], ["Full screen", () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => { }); }, "F11"], "-",
-      ["Simple mode", () => toggleSimple(), "", () => SIMPLE]]],
+      ["Spotlight one item…", needJob(spotDialog), "", () => !!S.spot], ["Simple mode", () => toggleSimple(), "", () => SIMPLE]]],
     ["Sheets", [
       ["Previous sheet", needJob(() => openPage(S.pageIdx - 1)), "PgUp"], ["Next sheet", needJob(() => openPage(S.pageIdx + 1)), "PgDn"], "-",
       ["Set the scale", tool("scale"), "S"], ["Change sheet status", needJob(() => { cycleSheetStatus(page()?.id); renderSheets(); }), ""], "-",
       ["Compare two sheets…", needJob(compareSheets), ""], ["Adds and omits report…", needJob(addsOmits), ""], ["Copy to other sheets…", needJob(copyToSheets), ""],
       ["Join sheets at a match line…", needJob(joinSheets), ""], ["Scan a paper drawing…", () => scanDrawing(), ""]]],
     ["Takeoff", [
-      ["Count", tool("count"), "C"], ["Read a legend", tool("legend"), "L"], ["Run (conduit, pipe, duct)", tool("measure"), "M"], ["Circuit", tool("circuit"), "U"], ["Automatic home runs…", needJob(() => { setTool("circuit"); autoHomeRuns(); }), ""], ["Area", tool("area"), "A"], ["Zone", tool("zone"), "Z"], ["Ignore an area", tool("exclude"), "X"], ["Snap to the drawing on/off", () => setSnap(!SNAP), "N"], "-",
-      ["Add an item…", needJob(() => addManualItem()), ""], ["Room finishes from a finish schedule…", needJob(roomFinishes), ""], ["Import assemblies (CSV)…", needJob(importAssemblies), ""], ["Check for gaps…", needJob(showBidGaps), ""]]],
+      ["Count", tool("count"), "C"], ["Read a legend", tool("legend"), "L"], ["Run (conduit, pipe, duct)", tool("measure"), "M"], ["Circuit", tool("circuit"), "U"], ["Automatic home runs…", needJob(() => { setTool("circuit"); autoHomeRuns(); }), ""], ["Count first, sort later", needJob(startPicks), ""], ["Area", tool("area"), "A"], ["Zone", tool("zone"), "Z"], ["Ignore an area", tool("exclude"), "X"], ["Snap to the drawing on/off", () => setSnap(!SNAP), "N"], "-",
+      ["Bring in this PDF's markups", needJob(importPdfMarkups), ""], ["Add an item…", needJob(() => addManualItem()), ""], ["Room finishes from a finish schedule…", needJob(roomFinishes), ""], ["Import assemblies (CSV)…", needJob(importAssemblies), ""], ["Check for gaps…", needJob(showBidGaps), ""]]],
     ["Markup", [["Cloud", tool("cloud"), "K"], ["Text", tool("text"), "T"], ["Callout", tool("callout"), "Q"], ["Arrow", tool("arrow"), "W"], ["Dimension", tool("dim"), "D"], ["Box", tool("rect"), "B"], ["Highlight", tool("highlight"), "I"], ["Stamp", tool("stamp"), "P"], ["Site photo", tool("photo"), "O"]]],
     ["Quote", [
       ["Open the quote", needJob(() => switchTab("quote")), ""], ["Draft scope with AI", needJob(() => { switchTab("quote"); draftScope(); }), ""], ["Read a supplier quote PDF…", needJob(() => readSupplierQuote()), ""], ["Compare supplier prices…", needJob(compareSuppliers), ""], ["Job spec…", needJob(() => { S.specOpen = true; switchTab("quote"); setTimeout(() => $("#specBox")?.scrollIntoView({ block: "center" }), 60); }), ""],
+      ["Where each number came from…", needJob(() => sourcesDialog()), ""], ["Prices you changed by hand…", needJob(changedPrices), ""], ["Progress billing…", needJob(progressBilling), ""], ["Labour units by job type…", () => labSetsDialog(), ""], ["Pack sizes…", () => packsDialog(), ""],
       ["Quick quote (type or talk)…", needJob(quickQuote), ""], ["Compare saved versions…", needJob(compareCopies), ""], "-", ["Export the quote (PDF)", needJob(() => runExport("qpdf")), ""], ["Export the quote (Word)", needJob(() => runExport("qdocx")), ""]]],
     ["Tools", [
       ["Ask AI", needJob(() => switchTab("ai")), ""], ["Have AI do takeoff steps…", needJob(() => aiSteps()), ""], ["Ask about the whole drawing set…", needJob(askAboutSet), ""], ["Ask about a boxed area", needJob(() => setTool("aibox")), ""],
@@ -4391,9 +4748,10 @@ const HELP = [
   ["new420", "Invites, schedules, finishes and job costs", "Start a job from an email, click tags to see schedule rows, room finishes, AI takeoff steps, standard job costs.", `<p><b>New job from a bid invite</b> (Jobs screen or File menu): paste the invite email or choose the saved .eml. The job name, GC, contact, address and bid due date are filled in for you to check, attached drawings load, and the job shows its due date on the Jobs screen.</p><p><b>Tag look-up</b>: Tools → <b>Save a schedule for tag look-up</b>, then drag a box around a fixture, panel or equipment schedule. With the Select tool, click a tag on any plan (EF-1, LP-2, type A) to see its row, make or fill its item, and count every one of that tag.</p><p><b>Room finishes</b> (drywall and finishes trades, Takeoff tab): make the room areas with One click per room, press <b>Room finishes</b> and box the finish schedule. Floor and ceiling items use each room's area, walls use perimeter × ceiling height less doors and windows, and base uses the perimeter less door widths.</p><p><b>Have AI do takeoff steps</b> (Ask AI tab or Tools menu, optional AI): say what you want counted or found. The AI shows a plan made of the app's own tools and waits for your OK; afterwards check the ticks, or press Undo all.</p><p><b>Job costs</b> (Quote tab): add a saved list of permits, rentals, bins and parking in one click, set the amounts, and save your own lists. They show as their own line in the bid summary and exports.</p>`],
   ["phone", "Using the phone app", "Pinch to zoom, panels, camera, sharing drawings in.", `<p>Pinch to zoom; tap <b>Sheets</b> and <b>Panel</b> at the top to open the side panels. The camera works for site photos, scanning paper drawings and receipts. Share PDFs from email into the app to start a job.</p>`],
   ["trouble", "Fixing problems", "Missing drawings, slow sheets, AI errors, lost work.", `<ul><li><b>"Re-add this drawing"</b>: the file isn't on this computer yet. Choose the same file and every count comes back.</li><li><b>Slow on big sets:</b> thumbnails load as you scroll; hide panels with <kbd>F</kbd> for more room.</li><li><b>AI errors:</b> check your key and credit with your AI provider.</li><li><b>Deleted a job?</b> It stays in the <b>Recycle bin</b> for 30 days.</li><li><b>Something changed by mistake:</b> <kbd>Ctrl+Z</kbd> undoes.</li></ul>`],
+  ["more421", "Checking, billing and copying", "Where each number came from, prices changed by hand, progress billing, packs, shop labour, job types, copying, spotlight.", `<p><b>Where each number came from</b> (Quote tab or Quote menu): every line shows how its quantity got there (counted, clicked, from a tag, copied, measured, typed in, added by AI, or a guess) and the biggest guesses ranked by dollars. Mark a line as a guess with the pencil.</p><p><b>Prices you changed by hand:</b> lines whose price or labour differ from your price book get a "changed" tag; Quote → Review puts them back one by one or all at once.</p><p><b>Progress billing</b> (Quote tab): split the contract into stages, hold back 10%, make each invoice PDF and track billed vs left to bill. Lock the bid to add change orders.</p><p><b>Packs:</b> File → Company details → Pack sizes (or an item's "Sold in packs of"). The material list and price request round up to whole packs; tick "Price whole packs" on the Quote tab to bid them.</p><p><b>Shop vs field labour, job types and increases:</b> tick "Built in the shop" on an item to use the shop rate; pick "Labour units for" (residential, reno, service) on the Quote tab; add wage or price increases with the job dates.</p><p><b>Copy at a set spacing</b> (Edit menu): select a tick, run or markup, then set copies, spacing and rows. <b>Count first, sort later</b> (Takeoff menu): box one of each symbol, then sort them into items. <b>Bring in this PDF's markups</b> (Markups tab) and use <b>→ Takeoff</b> on any markup to make a run, area or count. <b>Copy takeoff to another job</b> (Edit menu or Select items). <b>Spotlight</b> (◎ on an item, or View menu) fades everything else. Circuits can be routed square or straight (Run details). <b>Your logo</b> prints on the marked-up drawings (File → Logo on drawing PDFs).</p>`],
 ];
 const KEYS = [["V", "Select"], ["H or Space+drag", "Pan"], ["C", "Count"], ["L", "Legend"], ["M", "Run"], ["U", "Circuit"], ["A", "Area"], ["Z", "Zone"], ["S", "Scale"], ["X", "Ignore an area"], ["K / T / Q / W / D / B / I / P / O", "Cloud, Text, Callout, Arrow, Dimension, Box, Highlight, Stamp, Photo"], ["N", "Snap to the drawing on or off"], ["Alt+click", "Place one point without snapping"], ["Enter / double-click", "Finish a run or area"], ["Esc", "Cancel"], ["Delete", "Delete selected"], ["Ctrl+Z / Ctrl+Y", "Undo / redo"], ["Ctrl+F", "Find text on drawings"], ["Ctrl+K", "Find a command"], ["F1", "Help centre"], ["+ / − / 0", "Zoom in, out, fit"], ["PgUp / PgDn", "Previous / next sheet"], ["[ / ] / F", "Sheets panel, right panel, both"]];
-const NEWS = [["4.20.1", "Items made from a schedule row, a tag or found text now go in the right category, so light fixtures land under Lighting instead of Receptacles. Fixes Google Play subscription start-up on Android."], ["4.20", "Have AI do takeoff steps: type a job like \"count every GFCI on E-201\", check the plan, and it runs with the app's own tools (Undo all puts it back). Save a schedule, then click any tag on the plans to see its row, make or fill its item and count every one. Room finishes: read the finish schedule and floor, base, wall and ceiling finishes go on every room. New job from a bid invite email. Job costs: add your usual permits, rentals and fees to a bid in one click."], ["4.19.1", "Counting no longer ticks letters and numbers in room names and tags (like the S in STORAGE or the 0 in 106) as devices."], ["4.19", "Automatic home runs: tick the counted devices, click the panel, and circuits are grouped, routed and measured for you. Compare supplier prices line by line and use the cheapest. Job spec: set wiring method, conductor, wire size and box type once, and assemblies follow."], ["4.18", "Snap: runs, areas, scale and dimensions lock to line ends, corners and walls on the drawing (N turns it off, Alt places a point freely). New Dimension markup shows a scaled length on the sheet. Password-protected drawing sets now open: enter the password once."], ["4.17.1", "30-day test codes for people trying the app, and small fixes."], ["4.17", "Menu bar with every command, Find a command (Ctrl+K), a full help centre with how-to videos; open drawings from email or Files; scan a paper drawing; ask the AI about the whole set; join sheets at a match line."], ["4.16", "Wall types from tags, same-fill areas, panel schedules linked to circuits, faster big sets."], ["4.15", "Teach the matcher, one-click rooms, circles and arcs, plain-words reports, spec reader, receipts in job costing, photo quick quote."], ["4.14", "Grey drawings, bid tracker, handoff package, quick quote, plans vs schedule, voltage drop check."], ["4.13", "Zones, fittings from runs, split runs, sheet links, callouts, custom columns, conditional parts, past-job benchmarks."], ["4.12", "Read supplier quote PDFs, recycle bin, build order, assembly import, copy to other sheets."], ["4.11", "Count by text, sheet status, bulk edit, move and swap, price age, gap check, compare versions, QuickBooks CSV, simple mode."]];
+const NEWS = [["4.21", "Where each number came from (and the biggest guesses by dollars), progress billing with holdback and invoice PDFs, copy at a set spacing, count first and sort later, turn markups (yours or the PDF's) into takeoff, shop vs field labour, wage and price increases over the job, labour units by job type, copy takeoff to another job, your logo on drawing PDFs, straight or square routing, buy in whole packs, spotlight one item, and prices you changed by hand."], ["4.20.1", "Items made from a schedule row, a tag or found text now go in the right category, so light fixtures land under Lighting instead of Receptacles. Fixes Google Play subscription start-up on Android."], ["4.20", "Have AI do takeoff steps: type a job like \"count every GFCI on E-201\", check the plan, and it runs with the app's own tools (Undo all puts it back). Save a schedule, then click any tag on the plans to see its row, make or fill its item and count every one. Room finishes: read the finish schedule and floor, base, wall and ceiling finishes go on every room. New job from a bid invite email. Job costs: add your usual permits, rentals and fees to a bid in one click."], ["4.19.1", "Counting no longer ticks letters and numbers in room names and tags (like the S in STORAGE or the 0 in 106) as devices."], ["4.19", "Automatic home runs: tick the counted devices, click the panel, and circuits are grouped, routed and measured for you. Compare supplier prices line by line and use the cheapest. Job spec: set wiring method, conductor, wire size and box type once, and assemblies follow."], ["4.18", "Snap: runs, areas, scale and dimensions lock to line ends, corners and walls on the drawing (N turns it off, Alt places a point freely). New Dimension markup shows a scaled length on the sheet. Password-protected drawing sets now open: enter the password once."], ["4.17.1", "30-day test codes for people trying the app, and small fixes."], ["4.17", "Menu bar with every command, Find a command (Ctrl+K), a full help centre with how-to videos; open drawings from email or Files; scan a paper drawing; ask the AI about the whole set; join sheets at a match line."], ["4.16", "Wall types from tags, same-fill areas, panel schedules linked to circuits, faster big sets."], ["4.15", "Teach the matcher, one-click rooms, circles and arcs, plain-words reports, spec reader, receipts in job costing, photo quick quote."], ["4.14", "Grey drawings, bid tracker, handoff package, quick quote, plans vs schedule, voltage drop check."], ["4.13", "Zones, fittings from runs, split runs, sheet links, callouts, custom columns, conditional parts, past-job benchmarks."], ["4.12", "Read supplier quote PDFs, recycle bin, build order, assembly import, copy to other sheets."], ["4.11", "Count by text, sheet status, bulk edit, move and swap, price age, gap check, compare versions, QuickBooks CSV, simple mode."]];
 let VIDEOS = null;
 async function loadVideos() { if (VIDEOS) return VIDEOS; try { const r = await fetch(VIDEO_URL, { cache: "no-cache" }); VIDEOS = r.ok ? ((await r.json()).videos || []) : []; } catch (e) { VIDEOS = null; return null; } return VIDEOS; }
 function openHelp(section = null, query = "") {
@@ -4502,6 +4860,7 @@ function bind() {
   $$(".tab").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
   $("#pane-takeoff").onclick = (e) => {
     const t = (a) => e.target.closest(`[data-${a}]`);
+    if (t("spot")) { const id = t("spot").dataset.spot; setSpot(S.spot?.k === "item" && S.spot.v === id ? null : { k: "item", v: id }); renderTakeoff(); return; }
     if (t("eye")) { const id = t("eye").dataset.eye; S.hidden.has(id) ? S.hidden.delete(id) : S.hidden.add(id); renderTakeoff(); draw(); return; }
     if (t("recount")) { const it = itemOf(t("recount").dataset.recount); commit(); countItem(it, P().pages).then(r => { changed({ sheets: true }); reportCount(it, r); }); return; }
     if (t("edit")) return editItem(t("edit").dataset.edit);
@@ -4514,7 +4873,7 @@ function bind() {
     if (e.target.id === "btnQQ") return quickQuote();
     if (e.target.id === "btnWT") return wallTypes();
     if (e.target.id === "btnFin") return roomFinishes();
-    if (t("bk")) { const a = t("bk").dataset.bk; if (a === "all") P().items.filter(i => !S.itemQ || i.name.toLowerCase().includes(S.itemQ.toLowerCase())).forEach(i => S.bsel.add(i.id)); if (a === "none") S.bsel.clear(); if (a === "done") { S.bulk = false; S.bsel.clear(); } if (a === "edit") return bulkEdit(); if (a === "move") return moveTakeoff([...S.bsel]); return renderTakeoff(); }
+    if (t("bk")) { const a = t("bk").dataset.bk; if (a === "all") P().items.filter(i => !S.itemQ || i.name.toLowerCase().includes(S.itemQ.toLowerCase())).forEach(i => S.bsel.add(i.id)); if (a === "none") S.bsel.clear(); if (a === "done") { S.bulk = false; S.bsel.clear(); } if (a === "edit") return bulkEdit(); if (a === "move") return moveTakeoff([...S.bsel]); if (a === "cjob") return copyToJob(); return renderTakeoff(); }
     if (S.bulk && t("item")) { const id = t("item").dataset.item; S.bsel.has(id) ? S.bsel.delete(id) : S.bsel.add(id); return renderTakeoff(); }
     const row = t("item"); if (row) { const id = row.dataset.item; S.activeItem = S.activeItem === id ? null : id; const it = itemOf(id); if (S.activeItem) { if (it.kind === "length") { S.measureItem = id; if (S.tool !== "measure" && S.tool !== "circuit") setTool("measure"); else renderSubbar(); } else if (it.kind === "area") { S.areaItem = id; if (S.tool !== "area") setTool("area"); else renderSubbar(); } else if (S.tool !== "count") setTool("count"); } renderTakeoff(); updHint(); draw(); jumpToItem(id); }
   };
@@ -4523,6 +4882,7 @@ function bind() {
   $("#pane-takeoff").onchange = (e) => { if (e.target.id === "scopeSel") { S.scope = e.target.value; renderTakeoff(); }
     if (e.target.id === "jobTrade") { const t = e.target.value; commit(); const old = TRADES[P().trade]; P().trade = t; CATS = TRADES[t].cats.slice(); if (P().quote.scope === old.scope) P().quote.scope = TRADES[t].scope; if (P().quote.excl === old.excl) P().quote.excl = TRADES[t].excl; changed(); toast("This job is now " + TRADES[t].name + "."); } };
   $("#pane-markups").onclick = (e) => {
+    if (e.target.id === "mkPdfIn") return importPdfMarkups(); const m2 = e.target.closest("[data-mk2t]"); if (m2) return markupToTakeoff(m2.dataset.mk2t);
     const d = e.target.closest("[data-delmk]"); if (d) { commit(); P().markups = P().markups.filter(m => m.id !== d.dataset.delmk); changed(); return; }
     const er = e.target.closest("[data-editrun]"); if (er) return editRun(er.dataset.editrun);
     const r = e.target.closest("[data-mk],[data-run]"); if (r) { const mk = P().markups.find(m => m.id === r.dataset.mk) || P().runs.find(m => m.id === r.dataset.run); const i = P().pages.findIndex(g => g.id === mk.page); S.sel = { type: r.dataset.mk ? "markup" : "run", id: mk.id }; (i !== S.pageIdx ? openPage(i) : Promise.resolve()).then(() => { const b = mk.pts ? [mk.pts[0][0], mk.pts[0][1]] : [mk.box[0], mk.box[1]]; centerOn(b[0], b[1]); renderMarkups(); }); }
@@ -4544,6 +4904,8 @@ function bind() {
   $("#pane-quote").addEventListener("change", (e) => { if (e.target.dataset.spec) { S.specOpen = true; return setSpec(e.target.dataset.spec, e.target.value); } if (e.target.id === "bsDim") { S.breakDim = e.target.value; S.breakOpen = true; renderQuote(); return; } if (e.target.dataset.act != null) { (P().actual ||= {})[e.target.dataset.act] = e.target.value === "" ? undefined : +e.target.value; markDirty(); renderQuote(); return; } const k = e.target.dataset.q; if (!k) return; const q = P().quote; q[k] = e.target.type === "checkbox" ? e.target.checked : (e.target.type === "number" ? (e.target.value === "" ? 0 : +e.target.value) : e.target.value); markDirty(); renderQuote(); });
   $("#pane-quote").onclick = (e) => { if (e.target.id === "jcAdd") { (P().quote.jc ||= []).push({ n: "", v: 0 }); markDirty(); renderQuote(); return; } const jd = e.target.closest("[data-jcdel]"); if (jd) { P().quote.jc.splice(+jd.dataset.jcdel, 1); markDirty(); renderQuote(); return; } if (e.target.id === "jcSave") return jcSaveDialog(); if (e.target.id === "pkAdd") { (P().quote.pkgs ||= []).push({ n: "", f: "", v: 0 }); markDirty(); renderQuote(); return; } const pd = e.target.closest("[data-pkdel]"); if (pd) { P().quote.pkgs.splice(+pd.dataset.pkdel, 1); markDirty(); renderQuote(); return; } if (e.target.id === "coLock") return lockBaseline(); if (e.target.id === "bidHandoff") return runExport("handoff"); if (e.target.id === "bsAsk") return askReport($("#bsQ").value.trim()); if (e.target.id === "bsClear") { S.breakQ = ""; return renderQuote(); } if (e.target.id === "costScan") return scanReceipt(); if (e.target.id === "costAdd") return costDialog(); const cdx = e.target.closest("[data-costdel]"); if (cdx) { P().costs.splice(+cdx.dataset.costdel, 1); markDirty(); return renderQuote(); } if (e.target.id === "copySave") return askCopyName(); if (e.target.id === "copyCmp") return compareCopies(); if (e.target.id === "pkRead") return readSupplierQuote(); if (e.target.id === "sqOpen") return compareSuppliers(); if (e.target.id === "specTag") return specTagParts(); if (e.target.id === "qGaps") return showBidGaps(); if (e.target.id === "bidLock") return lockBid(); if (e.target.id === "bidUnlock") return unlockBid(); const cr = e.target.closest("[data-copyrestore]"); if (cr) return restoreBidCopy(cr.dataset.copyrestore); const cdl = e.target.closest("[data-copydel]"); if (cdl) return deleteBidCopy(cdl.dataset.copydel); if (e.target.id === "coXlsx") return runExport("coxlsx"); if (e.target.id === "qWord") runExport("qdocx"); if (e.target.id === "qSign") signOff(); if (e.target.id === "qUnsign") { delete P().quote.sign; markDirty(); renderQuote(); } if (e.target.id === "qPdf") runExport("qpdf"); if (e.target.id === "aiScope") draftScope(); };
   $("#pane-ai").onclick = (e) => { const s = e.target.closest("[data-sug]"); if (s && s.dataset.sug === "__agent") return aiSteps(); if (s && s.dataset.sug === "__spec") return readSpecBook(); if (s && s.dataset.sug === "__set") return askAboutSet(); if (s && ["__box", "__sched", "__panel"].includes(s.dataset.sug)) { setTool({ __box: "aibox", __sched: "aisched", __panel: "aipanel" }[s.dataset.sug]); return; } if (s) { if (s.dataset.sug === "__scan") askAI("", { scan: true }); else askAI(s.dataset.sug); } if (e.target.id === "askGo") { const v = $("#askBox").value.trim(); if (v) { $("#askBox").value = ""; askAI(v); } } };
+  $("#pane-quote").addEventListener("click", (e) => { const id = e.target.id, q = P().quote; if (id === "qPbDiff") return changedPrices(); if (id === "qSrc") return sourcesDialog(); if (id === "qBill") return progressBilling(); if (id === "qLabSets") return labSetsDialog(); if (id === "escAdd") { (q.esc ||= []).push({ w: "lab", pct: 3, d: "" }); S.escOpen = true; markDirty(); return renderQuote(); } const ed = e.target.closest("[data-esdel]"); if (ed) { q.esc.splice(+ed.dataset.esdel, 1); S.escOpen = true; markDirty(); return renderQuote(); } if (e.target.closest("#escBox > summary")) S.escOpen = !$("#escBox").open; });
+  $("#pane-quote").addEventListener("change", (e) => { const d = e.target.dataset, q = P().quote; if (d.esw == null && d.esp == null && d.esd == null) return; const i = +(d.esw ?? d.esp ?? d.esd); if (!q.esc?.[i]) return; if (d.esw != null) q.esc[i].w = e.target.value; if (d.esp != null) q.esc[i].pct = +e.target.value || 0; if (d.esd != null) q.esc[i].d = e.target.value; S.escOpen = true; e.stopImmediatePropagation(); markDirty(); renderQuote(); }, true);
   $("#pane-quote").addEventListener("keydown", (e) => { if (e.target.id === "bsQ" && e.key === "Enter") askReport(e.target.value.trim()); });
   $("#pane-ai").onkeydown = (e) => { if (e.target.id === "askBox" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#askGo").click(); } };
   $("#dlg").addEventListener("click", (e) => { if (e.target.closest("[data-close]") || e.target === $("#dlg")) closeDialog(); });
