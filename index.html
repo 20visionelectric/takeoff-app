@@ -354,7 +354,7 @@ body.simple .adv{display:none!important}
   <div class="main">
     <aside class="rail" id="rail">
       <div class="rail-head"><b class="eyebrow" style="flex:1">Sheets</b>
-        <label class="btn sm primary" for="fileAdd">+ Add</label><input type="file" id="fileAdd" accept="application/pdf,image/png,image/jpeg" multiple hidden>
+        <button class="btn ghost sm" id="arrBtn" type="button" title="Arrange sheets: rename, turn, order, remove">Arrange</button><label class="btn sm primary" for="fileAdd">+ Add</label><input type="file" id="fileAdd" accept="application/pdf,image/png,image/jpeg" multiple hidden>
       </div>
       <div class="rail-body" id="sheetList"></div>
       <div style="padding:8px;border-top:1px solid var(--line);display:grid;gap:6px"><button class="btn sm" id="btnFind" style="width:100%;justify-content:center" title="Search every sheet (Ctrl+F)">Find text on drawings</button><button class="btn sm" id="btnCompare" style="width:100%;justify-content:center">Compare two sheets</button><button class="btn sm" id="btnCopySh" style="width:100%;justify-content:center" title="Copy this sheet's counts and runs to typical floors">Copy to other sheets</button><button class="btn sm adv" id="btnJoin" style="width:100%;justify-content:center" title="Line up a floor split across two sheets">Join sheets at a match line</button><button class="btn sm" id="btnScan" style="width:100%;justify-content:center" title="Photo of a paper plan or sketch">Scan a paper drawing</button></div>
@@ -402,7 +402,7 @@ body.simple .adv{display:none!important}
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/pdf-lib.min.js"></script>
 <script type="module">
-const V = "4.21.1", PDFJS_V = "4.10.38"; window.V = V;
+const V = "4.22.0", PDFJS_V = "4.10.38"; window.V = V;
 try{
   const lib = await import("./vendor/pdf.min.mjs");
   try{ globalThis.pdfjsWorker = await import("./vendor/pdf.worker.min.mjs"); }catch(e){ console.warn("pdf worker",e); }
@@ -754,11 +754,12 @@ const page = () => S.proj?.pages[S.pageIdx];
 const docOf = (pg) => S.proj.docs.find(d => d.id === pg.docId);
 const itemOf = (id) => S.proj.items.find(i => i.id === id);
 
-function snapshotState() { const p = S.proj; return JSON.stringify({ items: p.items, marks: p.marks, runs: p.runs, markups: p.markups, pages: p.pages.map(g => ({ id: g.id, scale: g.scale, excl: g.excl, name: g.name })) }); }
+function snapshotState() { const p = S.proj; return JSON.stringify({ items: p.items, marks: p.marks, runs: p.runs, markups: p.markups, scheds: p.scheds, pages: p.pages, docs: p.docs, full: 1 }); }
 function restoreState(js) {
   const o = JSON.parse(js), p = S.proj;
   p.items = o.items; p.marks = o.marks; p.runs = o.runs; p.markups = o.markups || [];
-  for (const g of o.pages) { const pg = p.pages.find(x => x.id === g.id); if (pg) { pg.scale = g.scale; pg.excl = g.excl; pg.name = g.name; } }
+  if (o.full) { const cur = page()?.id; for (const g of o.pages) { const pg = p.pages.find(x => x.id === g.id); if (!pg || rotOf(pg) !== rotOf(g)) dropSheetCache(g.id); } p.pages = o.pages; p.docs = o.docs; if (o.scheds) p.scheds = o.scheds; const i = p.pages.findIndex(g => g.id === cur); S.pageIdx = clamp(i < 0 ? S.pageIdx : i, 0, Math.max(0, p.pages.length - 1)); }
+  else for (const g of o.pages) { const pg = p.pages.find(x => x.id === g.id); if (pg) { pg.scale = g.scale; pg.excl = g.excl; pg.name = g.name; } }
   if (S.activeItem && !itemOf(S.activeItem)) S.activeItem = null;
 }
 function lockGuard() { if (S.proj?.locked) { S.draft = null; toast("This bid is locked, so nothing can change. Unlock it in the Quote tab to make changes."); try { draw(); } catch (e) { } throw new Error("bid-locked"); } }
@@ -768,7 +769,7 @@ function redo() { if (S.proj?.locked) return toast("This bid is locked. Unlock i
 
 let saveTimer = null, saving = false, saveAgain = false;
 let sheetSigLast = "";
-function sheetSig() { const p = P(); if (!p) return ""; const n = {}; for (const m of p.marks) n[m.page] = (n[m.page] || 0) + 1; return p.pages.map(g => (n[g.id] || 0) + (g.scale ? "s" : "") + (g.status || "")).join(","); }
+function sheetSig() { const p = P(); if (!p) return ""; const n = {}; for (const m of p.marks) n[m.page] = (n[m.page] || 0) + 1; return p.pages.map(g => g.id + (n[g.id] || 0) + (g.scale ? "s" : "") + (g.status || "") + rotOf(g) + g.name).join(","); }
 function changed(opts = {}) { draw(); renderSide(); const sig = sheetSig(); if (opts.sheets || sig !== sheetSigLast) renderSheets(); sheetSigLast = sig; markDirty(); }
 function markDirty() { if (!S.proj || S.proj.sample && !S.proj.keep) { setSave(S.proj?.sample ? "Sample job — changes aren't saved" : ""); return; } setSave("Unsaved changes"); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1800); }
 async function saveNow() {
@@ -821,6 +822,11 @@ function askPdfPassword(name, wrong) {
     $("#dlg").addEventListener("close", onClose);
   });
 }
+/* Page tools: a sheet turned a quarter at a time. The drawing renders turned and every count, run and markup on it turns with it. */
+function rotOf(g) { return (((g?.rot || 0) % 360) + 360) % 360; }
+function vpOf(pp, scale, g) { return pp.getViewport({ scale, rotation: ((pp.rotate || 0) + rotOf(g)) % 360 }); }
+function rotM(g) { const r = rotOf(g), W0 = r % 180 ? g.h : g.w, H0 = r % 180 ? g.w : g.h; return r === 90 ? [0, 1, -1, 0, H0, 0] : r === 180 ? [-1, 0, 0, -1, W0, H0] : r === 270 ? [0, -1, 1, 0, 0, W0] : [1, 0, 0, 1, 0, 0]; }
+function rotCanvas(src, r) { const c = document.createElement("canvas"); c.width = r % 180 ? src.height : src.width; c.height = r % 180 ? src.width : src.height; const g = c.getContext("2d", { willReadFrequently: true }); g.translate(c.width / 2, c.height / 2); g.rotate(r * Math.PI / 180); g.drawImage(src, -src.width / 2, -src.height / 2); return c; }
 async function renderPage(pg) {
   const hit = S.cache.get(pg.id); if (hit) { S.cache.delete(pg.id); S.cache.set(pg.id, hit); return hit; }
   const doc = docOf(pg); let canvas, ppt;
@@ -830,11 +836,11 @@ async function renderPage(pg) {
     const b = await getFileBytes(doc); if (!b) throw new Error("missing-file");
     const bmp = await createImageBitmap(new Blob([b], { type: doc.mime || "image/png" }));
     canvas = document.createElement("canvas"); canvas.width = bmp.width; canvas.height = bmp.height;
-    const c = canvas.getContext("2d"); c.fillStyle = "#fff"; c.fillRect(0, 0, bmp.width, bmp.height); c.drawImage(bmp, 0, 0); ppt = bmp.width / pg.w;
+    const c = canvas.getContext("2d"); c.fillStyle = "#fff"; c.fillRect(0, 0, bmp.width, bmp.height); c.drawImage(bmp, 0, 0); if (rotOf(pg)) canvas = rotCanvas(canvas, rotOf(pg)); ppt = canvas.width / pg.w;
   } else {
     const pdf = await getPdf(doc); const pp = await pdf.getPage(pg.index + 1);
-    const v1 = pp.getViewport({ scale: 1 }); ppt = Math.min(2, 5200 / Math.max(v1.width, v1.height));
-    const vp = pp.getViewport({ scale: ppt });
+    const v1 = vpOf(pp, 1, pg); ppt = Math.min(2, 5200 / Math.max(v1.width, v1.height));
+    const vp = vpOf(pp, ppt, pg);
     canvas = document.createElement("canvas"); canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
     const c = canvas.getContext("2d", { willReadFrequently: true }); c.fillStyle = "#fff"; c.fillRect(0, 0, canvas.width, canvas.height);
     await pp.render({ canvasContext: c, viewport: vp, canvas }).promise;
@@ -1043,7 +1049,7 @@ async function renderHi(pg, scale, rect) {
     const pdf = await getPdf(docOf(pg)); const pp = await pdf.getPage(pg.index + 1); if (job !== hiJob) return;
     const W = Math.ceil(rect[2] * sc), H = Math.ceil(rect[3] * sc); const c = document.createElement("canvas"); c.width = W; c.height = H;
     const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
-    hiTask = pp.render({ canvasContext: g, viewport: pp.getViewport({ scale: sc }), transform: [1, 0, 0, 1, -rect[0] * sc, -rect[1] * sc], canvas: c });
+    hiTask = pp.render({ canvasContext: g, viewport: vpOf(pp, sc, pg), transform: [1, 0, 0, 1, -rect[0] * sc, -rect[1] * sc], canvas: c });
     await hiTask.promise; hiTask = null;
     if (job !== hiJob || page()?.id !== pg.id) return;
     S.hi = { pg: pg.id, scale, rect: [rect[0], rect[1], W / sc, H / sc], canvas: c }; draw();
@@ -1094,7 +1100,7 @@ function drawNow() {
     g.beginPath(); r.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.globalAlpha = 1;
     for (const p of r.pts) { g.fillStyle = "#fff"; g.beginPath(); g.arc(p[0], p[1], 3.5 * px, 0, 7); g.fill(); g.strokeStyle = it.color; g.lineWidth = 1.5 * px; g.stroke(); }
     const mid = r.pts[Math.floor((r.pts.length - 1) / 2)], nx = r.pts[Math.floor((r.pts.length - 1) / 2) + 1] || mid;
-    if (!dim) label(g, (mid[0] + nx[0]) / 2, (mid[1] + nx[1]) / 2, (r.circuit ? r.circuit + " · " : "") + lenTxt(runLen(r, pg)), it.color, px);
+    if (!dim) label(g, (mid[0] + nx[0]) / 2, (mid[1] + nx[1]) / 2, runLabelTxt(r, it, pg), it.color, px);
     g.restore();
   }
   // marks
@@ -1108,6 +1114,7 @@ function drawNow() {
     g.beginPath(); g.moveTo(m.x - R * 0.45, m.y + R * 0.05); g.lineTo(m.x - R * 0.1, m.y + R * 0.4); g.lineTo(m.x + R * 0.5, m.y - R * 0.35); g.strokeStyle = it.color; g.lineWidth = 2 * px; g.stroke();
   }
   g.globalAlpha = 1;
+  drawCountLabels(g, pg, px, (it) => S.spot && !spotOn(it.id));
   if (S.tool === "pick") for (const pk of S.picks || []) if (pk.page === pg.id) { g.strokeStyle = "#8E4EC6"; g.lineWidth = 2 * px; g.setLineDash([4 * px, 3 * px]); g.strokeRect(pk.box[0], pk.box[1], pk.box[2], pk.box[3]); g.setLineDash([]); }
   // maybes for active item
   const ai = S.activeItem && itemOf(S.activeItem);
@@ -1209,7 +1216,7 @@ function drawMarkup(g, mk, px, sel) {
   else if (mk.type === "line" && mk.pts) { g.beginPath(); mk.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); if (mk.closed) g.closePath(); g.stroke(); }
   else if (mk.type === "dim" && mk.pts?.length >= 2) drawDim(g, mk.pts[0], mk.pts[1], mk.color, px, mk.page ? P().pages.find(q => q.id === mk.page) : page());
   else if (mk.type === "callout" && mk.box) drawCallout(g, mk, px);
-  else if (mk.type === "area" && mk.pts) { if (mk.deduct) g.setLineDash([6 * px, 4 * px]); g.globalAlpha = .18; g.beginPath(); mk.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill(); g.globalAlpha = 1; g.stroke(); const c = mk.pts.reduce((a, p) => [a[0] + p[0] / mk.pts.length, a[1] + p[1] / mk.pts.length], [0, 0]); label(g, c[0], c[1], (mk.room ? mk.room + " · " : "") + (mk.deduct ? "DEDUCT − " : "") + areaTxt(polyArea(mk.pts), page()) + " · " + lenTxt(realLen([...mk.pts, mk.pts[0]], page())) + " around", mk.color, px); }
+  else if (mk.type === "area" && mk.pts) { if (mk.deduct) g.setLineDash([6 * px, 4 * px]); g.globalAlpha = .18; g.beginPath(); mk.pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); g.fill(); g.globalAlpha = 1; g.stroke(); const c = mk.pts.reduce((a, p) => [a[0] + p[0] / mk.pts.length, a[1] + p[1] / mk.pts.length], [0, 0]); if (!S.noLbl) { const qa = areaTxt(polyArea(mk.pts), page()) + " · " + lenTxt(realLen([...mk.pts, mk.pts[0]], page())) + " around", lt = lblParts(mk.item ? itemOf(mk.item) : null, mk, qa, page()); label(g, c[0], c[1], (mk.room ? mk.room + " · " : "") + (mk.deduct ? "DEDUCT − " : "") + (lt == null ? qa : lt || qa), mk.color, px); } }
   if (sel) { g.setLineDash([4 * px, 3 * px]); g.strokeStyle = "#13203A"; g.lineWidth = 1 * px; const b = markupBounds(mk); g.strokeRect(b[0] - 4 * px, b[1] - 4 * px, b[2] + 8 * px, b[3] + 8 * px); g.setLineDash([]); }
   g.restore();
 }
@@ -1463,7 +1470,7 @@ S.txt = {};
 async function pageText(g) {
   if (S.txt[g.id]) return S.txt[g.id];
   const doc = docOf(g); if (!doc || doc.kind !== "pdf") return (S.txt[g.id] = []);
-  try { const pdf = await getPdf(doc), pp = await pdf.getPage(g.index + 1), vp = pp.getViewport({ scale: 1 }), tc = await pp.getTextContent();
+  try { const pdf = await getPdf(doc), pp = await pdf.getPage(g.index + 1), vp = vpOf(pp, 1, g), tc = await pp.getTextContent();
     S.txt[g.id] = tc.items.filter(it => (it.str || "").trim()).map(it => { const h = Math.hypot(it.transform[2], it.transform[3]) || 8; const [x, y] = vp.convertToViewportPoint(it.transform[4], it.transform[5]); return { s: it.str, x, y: y - h, w: Math.max(it.width || 0, h), h: h * 1.2 }; });
   } catch (e) { S.txt[g.id] = []; }
   return S.txt[g.id];
@@ -2209,7 +2216,7 @@ async function queueThumbs() {
       try {
         let c;
         if (S.cache.get(g.id)) c = scaleCanvas(S.cache.get(g.id).canvas, 160);
-        else if (doc.kind === "pdf") { const pdf = await getPdf(doc); const pp = await pdf.getPage(g.index + 1); const v = pp.getViewport({ scale: 1 }); const vp = pp.getViewport({ scale: 160 / Math.max(v.width, v.height) }); c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height; const cx = c.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, c.width, c.height); await pp.render({ canvasContext: cx, viewport: vp, canvas: c }).promise; }
+        else if (doc.kind === "pdf") { const pdf = await getPdf(doc); const pp = await pdf.getPage(g.index + 1); const v = vpOf(pp, 1, g); const vp = vpOf(pp, 160 / Math.max(v.width, v.height), g); c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height; const cx = c.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, c.width, c.height); await pp.render({ canvasContext: cx, viewport: vp, canvas: c }).promise; }
         else { const r = await renderPage(g); c = scaleCanvas(r.canvas, 160); }
         thumbs[g.id] = c.toDataURL("image/jpeg", .8); const im = $(`[data-th="${g.id}"]`); if (im) im.src = thumbs[g.id];
       } catch (e) { thumbs[g.id] = "data:image/gif;base64,R0lGODlhAQABAAAAACw="; }
@@ -2724,27 +2731,31 @@ async function exportTakeoffPdf() {
   saveFile(slug(p.name) + "-takeoff.pdf", await w.save());
 }
 async function exportMarkedPdf() {
-  const p = P(); const { PDFDocument, StandardFonts, rgb } = PDFLib; const doc = await PDFDocument.create(); const F = await doc.embedFont(StandardFonts.HelveticaBold);
-  stopFlag = false;
+  const p = P(); const { PDFDocument, StandardFonts, rgb } = PDFLib; const doc = await PDFDocument.create(); const F = await doc.embedFont(StandardFonts.HelveticaBold), FR = await doc.embedFont(StandardFonts.Helvetica);
+  stopFlag = false; const HB = hfOn() ? hfBands() : { top: 0, bot: 0 }, made = [], L = lblSet(), withLbl = !L || L.pdf !== 0;
   for (let i = 0; i < p.pages.length; i++) {
     if (stopFlag) break; const g = p.pages[i]; busy(true, "Building marked-up drawings", `Sheet ${i + 1} of ${p.pages.length}`, true);
     let r; try { r = await renderPage(g); } catch (e) { continue; }
     const s = Math.min(1, 3600 / Math.max(r.canvas.width, r.canvas.height)); const c = document.createElement("canvas"); c.width = Math.round(r.canvas.width * s); c.height = Math.round(r.canvas.height * s);
     const cx = c.getContext("2d"); cx.drawImage(r.canvas, 0, 0, c.width, c.height);
     const k = c.width / g.w; cx.setTransform(k, 0, 0, k, 0, 0); const px = 1 / k * 1.6;
-    for (const mk of p.markups.filter(m => m.page === g.id)) { const keep = S.pageIdx; S.pageIdx = i; drawMarkup(cx, mk, px, false); S.pageIdx = keep; }
+    S.noLbl = !withLbl; for (const mk of p.markups.filter(m => m.page === g.id)) { const keep = S.pageIdx; S.pageIdx = i; try { drawMarkup(cx, mk, px, false); } finally { S.pageIdx = keep; } } S.noLbl = false;
     for (const rn of p.runs.filter(x => x.page === g.id)) { const it = itemOf(rn.item); if (!it) continue; cx.strokeStyle = it.color; cx.lineWidth = 3 * px; cx.beginPath(); rn.pts.forEach((q, j) => j ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1])); cx.stroke(); }
+    if (withLbl) for (const rn of p.runs.filter(x => x.page === g.id)) { const it = itemOf(rn.item); if (!it || rn.pts.length < 2) continue; const j = Math.floor((rn.pts.length - 1) / 2), a = rn.pts[j], b = rn.pts[j + 1] || a; cx.save(); label(cx, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, runLabelTxt(rn, it, g), it.color, px * .8); cx.restore(); }
     for (const m of p.marks.filter(x => x.page === g.id)) { const it = itemOf(m.item); if (!it) continue; cx.beginPath(); cx.arc(m.x, m.y, 6 * px, 0, 7); cx.fillStyle = it.color + "40"; cx.fill(); cx.lineWidth = 1.6 * px; cx.strokeStyle = it.color; cx.stroke(); }
     // legend strip of counts for this sheet
+    if (withLbl && L?.counts) drawCountLabels(cx, g, px * .8);
     const counts = p.items.map(it => [it, qtyOf(it, new Set([g.id]))]).filter(x => x[1] > 0);
     await stampLogo(c);
     const img = await doc.embedJpg(await (await toBlob(c, "image/jpeg", .85)).arrayBuffer());
-    const pw = g.w, ph = g.h + 26 + Math.ceil(counts.length / 4) * 14; const pp = doc.addPage([pw, ph]);
-    pp.drawImage(img, { x: 0, y: ph - g.h, width: g.w, height: g.h });
-    pp.drawText(ascii(`${g.name} - ${P().name} - 20 Vision Material Take Off`), { x: 12, y: ph - g.h - 16, size: 9, font: F, color: rgb(.08, .33, .82) });
-    counts.forEach(([it, q], j) => { const col = parseInt(it.color.slice(1), 16); const x = 12 + (j % 4) * (pw - 24) / 4, y = ph - g.h - 30 - Math.floor(j / 4) * 14; pp.drawCircle({ x: x + 4, y: y + 3, size: 4, color: rgb((col >> 16 & 255) / 255, (col >> 8 & 255) / 255, (col & 255) / 255) }); pp.drawText(ascii(`${it.name}: ${fmt(it.kind !== "count" ? Math.ceil(q) : q)} ${unitOf(it)}`).slice(0, 48), { x: x + 12, y, size: 8, font: F, color: rgb(.1, .12, .2) }); });
+    const pw = g.w, ph = HB.top + g.h + 26 + Math.ceil(counts.length / 4) * 14 + HB.bot, top = ph - HB.top; const pp = doc.addPage([pw, ph]);
+    pp.drawImage(img, { x: 0, y: top - g.h, width: g.w, height: g.h });
+    pp.drawText(ascii(`${g.name} - ${P().name} - 20 Vision Material Take Off`), { x: 12, y: top - g.h - 16, size: 9, font: F, color: rgb(.08, .33, .82) });
+    made.push([pp, g]);
+    counts.forEach(([it, q], j) => { const col = parseInt(it.color.slice(1), 16); const x = 12 + (j % 4) * (pw - 24) / 4, y = top - g.h - 30 - Math.floor(j / 4) * 14; pp.drawCircle({ x: x + 4, y: y + 3, size: 4, color: rgb((col >> 16 & 255) / 255, (col >> 8 & 255) / 255, (col & 255) / 255) }); pp.drawText(ascii(`${it.name}: ${fmt(it.kind !== "count" ? Math.ceil(q) : q)} ${unitOf(it)}`).slice(0, 48), { x: x + 12, y, size: 8, font: F, color: rgb(.1, .12, .2) }); });
     await sleep(5);
   }
+  if (HB.top || HB.bot) { const q = p.quote || {}, today = new Date().toLocaleDateString("en-CA"); made.forEach(([pp, g], j) => hfStamp(pp, FR, rgb, HB, { company: CO.company || "", phone: CO.phone || "", job: p.name, client: q.client || "", site: q.site || "", quote: q.quoteNo || "", sheet: g.name, set: docOf(g)?.set || "", date: today, status: HB.h.status || "", page: j + 1, pages: made.length })); }
   const photos = p.markups.filter(m => m.type === "photo" && m.img);
   for (const ph of photos) { try { const g = p.pages.find(x => x.id === ph.page), n = photos.filter(m => m.page === ph.page).indexOf(ph) + 1; const im = await doc.embedJpg(ph.img); const W = 612, H = 792, k = Math.min((W - 72) / im.width, (H - 140) / im.height); const pp = doc.addPage([W, H]);
     pp.drawText(ascii(`${g?.name || ""} - Photo ${n}`), { x: 36, y: H - 44, size: 14, font: F, color: rgb(.08, .33, .82) }); if (ph.note) pp.drawText(ascii(ph.note).slice(0, 100), { x: 36, y: H - 62, size: 10, font: F, color: rgb(.1, .12, .2) });
@@ -4317,9 +4328,9 @@ async function buildJoin(j) {
       const doc = docOf(g), bytes = await getFileBytes(doc); if (!bytes) throw new Error("missing-file");
       let base, draw;
       if (doc.kind === "pdf" && (await getPdf(doc), S.pdfLocked[doc.id])) throw new Error("Sheets from a password-protected set can't be joined yet.");
-      if (doc.kind === "pdf") { const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true }); const [emb] = await out.embedPages([src.getPage(g.index)]); const pdf = await getPdf(doc), vp = (await pdf.getPage(g.index + 1)).getViewport({ scale: 1 }); const mb = src.getPage(g.index).getMediaBox();
+      if (doc.kind === "pdf") { const src = await L.PDFDocument.load(bytes, { ignoreEncryption: true }); const [emb] = await out.embedPages([src.getPage(g.index)]); const pdf = await getPdf(doc), vp = vpOf(await pdf.getPage(g.index + 1), 1, g); const mb = src.getPage(g.index).getMediaBox();
         base = mulM(vp.transform, [1, 0, 0, 1, mb.x, mb.y]); draw = () => op.drawPage(emb, { x: 0, y: 0 }); }
-      else { const im = /png/i.test(doc.mime || "") ? await out.embedPng(bytes) : await out.embedJpg(bytes); base = [g.w, 0, 0, -g.h, 0, g.h]; draw = () => op.drawImage(im, { x: 0, y: 0, width: 1, height: 1 }); }
+      else { const im = /png/i.test(doc.mime || "") ? await out.embedPng(bytes) : await out.embedJpg(bytes); base = mulM(rotM(g), [rotOf(g) % 180 ? g.h : g.w, 0, 0, -(rotOf(g) % 180 ? g.w : g.h), 0, rotOf(g) % 180 ? g.w : g.h]); draw = () => op.drawImage(im, { x: 0, y: 0, width: 1, height: 1 }); }
       const M = mulM(toOut, mulM(m, base));
       op.pushOperators(L.pushGraphicsState());
       if (j.trim) { const d = [ax / Math.hypot(ax, ay), ay / Math.hypot(ax, ay)]; let n = [-d[1], d[0]]; if ((keepPt[0] - a1[0]) * n[0] + (keepPt[1] - a1[1]) * n[1] < 0) n = [-n[0], -n[1]]; const Lg = 1e5;
@@ -4582,7 +4593,7 @@ function markupToTakeoff(id) {
 }
 async function importPdfMarkups() {
   const pg = page(), doc = pg && docOf(pg); if (!doc || doc.kind !== "pdf") return toast("Open a PDF sheet first.");
-  let ann = []; try { const pdf = await getPdf(doc), pp = await pdf.getPage(pg.index + 1), vp = pp.getViewport({ scale: 1 }); const cvt = (x, y) => vp.convertToViewportPoint(x, y);
+  let ann = []; try { const pdf = await getPdf(doc), pp = await pdf.getPage(pg.index + 1), vp = vpOf(pp, 1, pg); const cvt = (x, y) => vp.convertToViewportPoint(x, y);
     const pairs = (a) => { if (!a) return []; if (a.length && typeof a[0] === "object" && !(a[0] instanceof Array) && a[0].x != null) return a.map(p => cvt(p.x, p.y)); const o = []; for (let i = 0; i + 1 < a.length; i += 2) o.push(cvt(a[i], a[i + 1])); return o; };
     for (const a of await pp.getAnnotations()) {
       const t = a.subtype, col = a.color ? "#" + [...a.color].map(v => (+v).toString(16).padStart(2, "0")).join("") : "#8E4EC6";
@@ -4669,6 +4680,113 @@ async function copyToJob() {
   };
 }
 
+/* Page tools: rename, turn, reorder, add a blank page after, or remove one sheet. Undo puts any of it back. */
+function dropSheetCache(id) { S.cache.delete(id); delete thumbs[id]; delete S.txt[id]; delete blankCanvases[id]; if (S.hi?.pg === id) S.hi = null; if (S.findHit?.pg === id) S.findHit = null; }
+function turnSheet(g, cw) {
+  const steps = cw ? 1 : 3, isPair = (a) => Array.isArray(a) && a.length === 2 && typeof a[0] === "number" && typeof a[1] === "number";
+  for (let k = 0; k < steps; k++) {
+    const H = g.h, T = (x, y) => [H - y, x];
+    const pts = (o, key) => { const a = o[key]; if (Array.isArray(a) && a.length && a.every(isPair)) o[key] = a.map(q => T(q[0], q[1])); };
+    const pt = (o) => { if (typeof o.x === "number" && typeof o.y === "number") { [o.x, o.y] = T(o.x, o.y); if (typeof o.w === "number" && typeof o.h === "number" && o.ppt == null) [o.w, o.h] = [o.h, o.w]; } };
+    for (const m of P().marks) if (m.page === g.id) pt(m);
+    for (const r of P().runs) if (r.page === g.id) { pts(r, "pts"); pts(r, "raw"); }
+    for (const mk of P().markups) if (mk.page === g.id) { if (Array.isArray(mk.box) && mk.box.length === 4) { const [a, b] = [T(mk.box[0], mk.box[1]), T(mk.box[2], mk.box[3])]; mk.box = [a[0], a[1], b[0], b[1]]; } pts(mk, "pts"); }
+    for (const it of P().items) { for (const m of it.maybes || []) if (m.page === g.id) pt(m); for (const tp of it.templates || []) if (tp.page === g.id && tp.ppt) { const w = tp.w / tp.ppt, h = tp.h / tp.ppt, c = T(tp.x + w / 2, tp.y + h / 2); tp.x = c[0] - w / 2; tp.y = c[1] - h / 2; } }
+    g.excl = (g.excl || []).map(e => [H - (e[1] + e[3]), e[0], e[3], e[2]]);
+    [g.w, g.h] = [g.h, g.w]; g.rot = (rotOf(g) + 90) % 360; if (!g.rot) delete g.rot;
+  }
+  dropSheetCache(g.id);
+}
+function pageToolsBlocked() { if (P().sample && !P().keep) { toast("The practice drawing can't be changed. Start a blank job from the Jobs screen."); return true; } if (P().locked) { toast("This bid is locked. Unlock it in the Quote tab first."); return true; } return false; }
+function removeSheet(g) {
+  const ids = new Set([g.id]); P().pages = P().pages.filter(x => x.id !== g.id);
+  P().marks = P().marks.filter(m => !ids.has(m.page)); P().runs = P().runs.filter(m => !ids.has(m.page)); P().markups = P().markups.filter(m => !ids.has(m.page));
+  for (const it of P().items) if (it.maybes) it.maybes = it.maybes.filter(m => m.page !== g.id);
+  P().pages.forEach(x => { if (x.joinedInto === g.id) delete x.joinedInto; });
+  if (!P().pages.some(x => x.docId === g.docId)) P().docs = P().docs.filter(d => d.id !== g.docId);
+  dropSheetCache(g.id);
+}
+function arrangeSheets() {
+  if (pageToolsBlocked()) return;
+  const cur = page()?.id;
+  const paint = () => {
+    const p = P(); $("#arList").innerHTML = p.docs.map(d => { const pgs = p.pages.filter(g => g.docId === d.id); if (!pgs.length) return "";
+      return `<div class="grp" style="margin:6px 0 2px;font-weight:600">${esc(d.name)} <span class="chip blue">${esc(d.set || "")}</span></div>` + pgs.map((g, j) => `<div class="row" style="gap:4px;flex-wrap:nowrap;border:1px solid var(--line);border-radius:6px;padding:4px 6px${g.id === cur ? ";border-color:var(--blue)" : ""}">
+        <input class="inp" data-arnm="${g.id}" value="${esc(g.name)}" style="flex:1;min-width:0" title="Sheet name">
+        ${rotOf(g) ? `<span class="chip" title="Turned from the original">${rotOf(g)}°</span>` : ""}
+        <button class="btn ghost sm" data-arl="${g.id}" title="Turn left (a quarter turn)" type="button">↺</button><button class="btn ghost sm" data-arr="${g.id}" title="Turn right (a quarter turn)" type="button">↻</button>
+        <button class="btn ghost sm" data-aru="${g.id}" title="Move up" type="button" ${j ? "" : "disabled"}>↑</button><button class="btn ghost sm" data-ard="${g.id}" title="Move down" type="button" ${j < pgs.length - 1 ? "" : "disabled"}>↓</button>
+        <button class="btn ghost sm" data-arb="${g.id}" title="Add a blank page after this one" type="button">+</button><button class="btn ghost sm" data-arx="${g.id}" title="Remove this sheet" type="button" style="padding:2px 6px">${svgI("trash", 14)}</button></div>`).join(""); }).join("");
+  };
+  openDialog(`<div class="dlg-h"><h3>Arrange sheets</h3><span class="chip">${P().pages.length}</span></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Rename a sheet, turn a sideways scan upright (counts, runs and markups turn with it), change the order, add a blank page for notes, or remove a cover page or a duplicate. Undo (Ctrl+Z) puts any change back.</p>
+   <div id="arList" style="display:grid;gap:4px;max-height:58vh;overflow:auto"></div></div><div class="dlg-f"><button class="btn primary" data-close>Done</button></div>`);
+  paint();
+  const after = (opts) => { changed({ sheets: true }); const i = P().pages.findIndex(g => g.id === cur); if (opts?.open || i !== S.pageIdx) openPage(i < 0 ? Math.min(S.pageIdx, P().pages.length - 1) : i, { keepView: !opts?.open }); else draw(); paint(); };
+  $("#arList").onchange = (e) => { const n = e.target.closest("[data-arnm]"); if (!n) return; const g = P().pages.find(x => x.id === n.dataset.arnm); const v = n.value.trim(); if (!g || !v || v === g.name) return; try { commit(); } catch (er) { return; } g.name = v; after(); };
+  $("#arList").onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return; const id = Object.values(b.dataset)[0], g = P().pages.find(x => x.id === id); if (!g) return;
+    try { commit(); } catch (er) { return; }
+    if (b.dataset.arl || b.dataset.arr) { turnSheet(g, !!b.dataset.arr); after({ open: g.id === cur }); toast(`${g.name} turned ${b.dataset.arr ? "right" : "left"}. Counts, runs and markups turned with it.`); return; }
+    if (b.dataset.aru || b.dataset.ard) { const sib = P().pages.filter(x => x.docId === g.docId), j = sib.indexOf(g), o = sib[b.dataset.aru ? j - 1 : j + 1]; if (!o) return; const a = P().pages.indexOf(g), c = P().pages.indexOf(o); [P().pages[a], P().pages[c]] = [P().pages[c], P().pages[a]]; after(); return; }
+    if (b.dataset.arb) { const { doc, pg } = blankPage(P().pages.filter(x => docOf(x)?.kind === "blank").length + 1); doc.set = docOf(g)?.set || doc.set; pg.name = "Notes after " + g.name; pg.w = g.w; pg.h = g.h; P().docs.splice(P().docs.indexOf(docOf(g)) + 1, 0, doc); P().pages.splice(P().pages.indexOf(g) + 1, 0, pg); after(); toast(`Blank page added after ${g.name}.`); return; }
+    if (b.dataset.arx) { if (P().pages.length < 2) { S.undo.pop(); return toast("A job needs at least one sheet."); } const n = P().marks.filter(m => m.page === g.id).length + P().runs.filter(m => m.page === g.id).length + P().markups.filter(m => m.page === g.id).length; removeSheet(g); after({ open: g.id === cur }); toast(`${g.name} removed${n ? ` with ${n} count${n === 1 ? "" : "s"}, runs and markups on it` : ""}.`, [["Undo", () => { undo(); paint(); openPage(S.pageIdx); }]]); }
+  };
+}
+
+/* Labels on the drawing: pick what each count, run and area shows beside it, on screen and in the drawing PDF. */
+const LBL_FIELDS = [["name", "Item name"], ["qty", "Length or area"], ["ckt", "Circuit"], ["spec", "Spec (wire size, model)"], ["sys", "System"], ["zone", "Zone"]];
+function lblSet() { return P()?.lbl || null; }
+function lblParts(it, o, qtyTxt, pg) {
+  const L = lblSet(); if (!L) return null; const out = [];
+  if (L.name && it) out.push(it.name);
+  if (L.ckt && o?.circuit) out.push(o.circuit);
+  if (L.qty && qtyTxt) out.push(qtyTxt);
+  if (L.spec && it) { const s = it.spec || [it.mfr, it.model].filter(Boolean).join(" "); if (s) out.push(s); }
+  if (L.sys && it?.sys) out.push(it.sys);
+  if (L.zone && pg && o) { const q = o.pts ? o.pts[Math.floor((o.pts.length - 1) / 2)] : [o.x, o.y]; try { const z = zoneOfPt(pg.id, q[0], q[1]); if (z) out.push(typeof z === "string" ? z : (z.name || "")); } catch (e) { } }
+  return out.filter(Boolean).join(" · ");
+}
+function runLabelTxt(r, it, pg) { const q = lenTxt(runLen(r, pg)); const t = lblParts(it, r, q, pg); return t == null ? (r.circuit ? r.circuit + " · " : "") + q : t; }
+function drawCountLabels(g, pg, px, dimFn) {
+  const L = lblSet(); if (!L?.counts) return; const R = (P().tick || 7) * px;
+  for (const m of P().marks) { if (m.page !== pg.id) continue; const it = itemOf(m.item); if (!it || S.hidden.has(it.id) || (dimFn && dimFn(it))) continue; const t = lblParts(it, m, "", pg); if (!t) continue;
+    g.save(); g.font = `600 ${10 * px}px "IBM Plex Sans", sans-serif`; g.textAlign = "left"; g.textBaseline = "middle"; const w = g.measureText(t).width; g.fillStyle = "rgba(255,255,255,.88)"; g.fillRect(m.x + R + 2 * px, m.y - 7 * px, w + 6 * px, 14 * px); g.fillStyle = it.color; g.fillText(t, m.x + R + 5 * px, m.y + .5 * px); g.restore(); }
+}
+function labelsDialog() {
+  const L = lblSet() || { qty: 1, ckt: 1, pdf: 1 };
+  openDialog(`<div class="dlg-h"><h3>Labels on the drawing</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Pick what shows beside each run and area (and counts, if you want them). The labels print in the marked-up drawings PDF too, so a GC or your crew can read the sheet without the takeoff list. Set for this job.</p>
+   <div style="display:grid;gap:6px">${LBL_FIELDS.map(([k, n]) => `<label class="row" style="gap:6px"><input type="checkbox" data-lbl="${k}" ${L[k] ? "checked" : ""}> ${n}</label>`).join("")}</div>
+   <label class="row" style="gap:6px"><input type="checkbox" id="lbC" ${L.counts ? "checked" : ""}> Also label each count (busy sheets get crowded)</label>
+   <label class="row" style="gap:6px"><input type="checkbox" id="lbP" ${L.pdf !== 0 ? "checked" : ""}> Print the labels in the drawing PDF</label></div>
+   <div class="dlg-f">${lblSet() ? '<button class="btn ghost" id="lbOff" type="button">Back to the standard labels</button>' : ""}<button class="btn" data-close>Cancel</button><button class="btn primary" id="lbOk">Save</button></div>`);
+  if ($("#lbOff")) $("#lbOff").onclick = () => { delete P().lbl; closeDialog(); changed(); toast("Standard labels: circuit and length on runs."); };
+  $("#lbOk").onclick = () => { const o = { counts: $("#lbC").checked ? 1 : 0, pdf: $("#lbP").checked ? 1 : 0 }; $$("[data-lbl]").forEach(i => { o[i.dataset.lbl] = i.checked ? 1 : 0; }); P().lbl = o; closeDialog(); changed(); toast("Labels saved for this job."); };
+}
+
+/* Headers and footers on drawing PDFs: your text above and below every sheet, saved once as your template. */
+const HF_DEF = { on: 1, tl: "{company}", tc: "{job}", tr: "{status}", bl: "{sheet}", bc: "{date}", br: "Page {page} of {pages}", status: "Issued for pricing", size: 10, rule: 1 };
+const HF_TOKENS = [["{company}", "your company"], ["{phone}", "your phone"], ["{job}", "job name"], ["{client}", "client"], ["{site}", "site address"], ["{quote}", "quote number"], ["{sheet}", "sheet name"], ["{set}", "drawing set"], ["{date}", "today"], ["{status}", "status line"], ["{page}", "page number"], ["{pages}", "page count"]];
+function hfText(t, v) { return String(t || "").replace(/\{(\w+)\}/g, (m, k) => v[k] != null ? String(v[k]) : m); }
+function hfSettings() {
+  const h = { ...HF_DEF, ...(CO.hf || {}) }; const f = (id, l) => `<label class="field"><span>${l}</span><input class="inp" id="hf_${id}" value="${esc(h[id] || "")}"></label>`;
+  openDialog(`<div class="dlg-h"><h3>Headers and footers on drawing PDFs</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Printed above and below every sheet of the marked-up drawings export. Saved once and used on every job. Words in braces fill in by themselves: ${HF_TOKENS.map(([t, n]) => `<code title="${n}">${t}</code>`).join(" ")}</p>
+   <label class="row" style="gap:6px"><input type="checkbox" id="hf_on" ${CO.hf ? (CO.hf.on ? "checked" : "") : "checked"}> Print headers and footers</label>
+   <div class="grp" style="font-weight:600">Header</div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">${f("tl", "Left")}${f("tc", "Centre")}${f("tr", "Right")}</div>
+   <div class="grp" style="font-weight:600">Footer</div><div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">${f("bl", "Left")}${f("bc", "Centre")}${f("br", "Right")}</div>
+   <div class="grid2">${f("status", "Status line ({status})")}<label class="field"><span>Text size (pt)</span><input class="inp num" id="hf_size" type="number" min="6" max="36" value="${h.size}"></label></div>
+   <label class="row" style="gap:6px"><input type="checkbox" id="hf_rule" ${h.rule ? "checked" : ""}> Thin line between the text and the drawing</label></div>
+   <div class="dlg-f"><button class="btn" data-close>Cancel</button><button class="btn primary" id="hfOk">Save</button></div>`);
+  $("#hfOk").onclick = async () => { const o = { on: $("#hf_on").checked ? 1 : 0, size: clamp(+$("#hf_size").value || 10, 6, 36), rule: $("#hf_rule").checked ? 1 : 0 }; for (const k of ["tl", "tc", "tr", "bl", "bc", "br", "status"]) o[k] = $("#hf_" + k).value.trim(); CO.hf = o; await IDB.put("kv", "company", CO); closeDialog(); toast(o.on ? "Saved. Headers and footers print on the marked-up drawings PDF." : "Headers and footers turned off."); };
+}
+function hfOn() { return !!(CO.hf ? CO.hf.on : 0); }
+function hfBands() { const h = { ...HF_DEF, ...(CO.hf || {}) }, top = ["tl", "tc", "tr"].some(k => h[k]), bot = ["bl", "bc", "br"].some(k => h[k]); return { h, top: top ? h.size * 2.4 : 0, bot: bot ? h.size * 2.4 : 0 }; }
+function hfStamp(pp, F, rgb, B, v) {
+  const { h } = B, W = pp.getWidth(), H = pp.getHeight(), m = Math.max(12, h.size * 1.4), col = rgb(.1, .12, .2), line = rgb(.55, .6, .68);
+  const put = (txt, slot, y) => { let t = ascii(hfText(txt, v)); if (!t) return; const max = W / 3 - m; while (t.length > 3 && F.widthOfTextAtSize(t, h.size) > max) t = t.slice(0, Math.max(1, t.length - 4)) + "..."; const w = F.widthOfTextAtSize(t, h.size); const x = slot === 0 ? m : slot === 1 ? (W - w) / 2 : W - m - w; pp.drawText(t, { x, y, size: h.size, font: F, color: col }); };
+  if (B.top) { const y = H - B.top + h.size * .85; ["tl", "tc", "tr"].forEach((k, i) => put(h[k], i, y)); if (h.rule) pp.drawLine({ start: { x: m, y: H - B.top + 1 }, end: { x: W - m, y: H - B.top + 1 }, thickness: .6, color: line }); }
+  if (B.bot) { const y = h.size * .85; ["bl", "bc", "br"].forEach((k, i) => put(h[k], i, y)); if (h.rule) pp.drawLine({ start: { x: m, y: B.bot - 1 }, end: { x: W - m, y: B.bot - 1 }, thickness: .6, color: line }); }
+}
+
 /* Your logo on exported drawing PDFs. */
 function logoSettings() {
   openDialog(`<div class="dlg-h"><h3>Your logo on drawing PDFs</h3></div><div class="dlg-b"><p class="muted" style="margin:0;font-size:12.5px">Prints on every sheet of the marked-up drawings export (for a GC, an inspector or a submittal). Set it once.</p>
@@ -4696,7 +4814,7 @@ function menuDefs() {
       ["Scan a paper drawing…", () => scanDrawing(), ""], ["Add a blank sheet", needJob(() => addBlankSheet()), ""], "-",
       ["Save now", needJob(() => saveNow().then(() => toast("Saved."))), "Ctrl+S"], ["Save as a job template…", needJob(() => runExport("tpl")), ""],
       ["Export", EXPORTS.map(([x, n]) => [n, needJob(() => runExport(x)), ""])], "-",
-      ["Company details…", () => openSettings(), ""], ["Logo on drawing PDFs…", () => logoSettings(), ""], ["Price book…", () => openPriceBook(), ""], ["Recycle bin…", () => openBin(), ""], "-", ["All jobs", () => showHome(), ""]]],
+      ["Company details…", () => openSettings(), ""], ["Logo on drawing PDFs…", () => logoSettings(), ""], ["Headers and footers on drawing PDFs…", () => hfSettings(), ""], ["Price book…", () => openPriceBook(), ""], ["Recycle bin…", () => openBin(), ""], "-", ["All jobs", () => showHome(), ""]]],
     ["Edit", [
       ["Undo", needJob(undo), "Ctrl+Z"], ["Redo", needJob(redo), "Ctrl+Y"], "-", ["Delete selected", needJob(deleteSel), "Del"],
       ["Select", tool("select"), "V"], ["Pan", tool("pan"), "H"], "-",
@@ -4707,12 +4825,12 @@ function menuDefs() {
       ["Fit the sheet", needJob(fit), "0"], ["Zoom in", needJob(() => zoomAt(1.25)), "+"], ["Zoom out", needJob(() => zoomAt(0.8)), "−"], "-",
       ["Grey drawings (takeoff stands out)", needJob(toggleGray), "", () => GRAY], ["Sheets panel", needJob(() => togglePane("rail")), "[", () => PANES.rail], ["Right panel", needJob(() => togglePane("side")), "]", () => PANES.side],
       ["Hide both panels", needJob(() => { const on = PANES.rail || PANES.side; togglePane("rail", !on); togglePane("side", !on); }), "F"], ["Full screen", () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => { }); }, "F11"], "-",
-      ["Spotlight one item…", needJob(spotDialog), "", () => !!S.spot], ["Simple mode", () => toggleSimple(), "", () => SIMPLE]]],
+      ["Spotlight one item…", needJob(spotDialog), "", () => !!S.spot], ["Labels on the drawing…", needJob(labelsDialog), "", () => !!lblSet()], ["Simple mode", () => toggleSimple(), "", () => SIMPLE]]],
     ["Sheets", [
       ["Previous sheet", needJob(() => openPage(S.pageIdx - 1)), "PgUp"], ["Next sheet", needJob(() => openPage(S.pageIdx + 1)), "PgDn"], "-",
       ["Set the scale", tool("scale"), "S"], ["Change sheet status", needJob(() => { cycleSheetStatus(page()?.id); renderSheets(); }), ""], "-",
       ["Compare two sheets…", needJob(compareSheets), ""], ["Adds and omits report…", needJob(addsOmits), ""], ["Copy to other sheets…", needJob(copyToSheets), ""],
-      ["Join sheets at a match line…", needJob(joinSheets), ""], ["Scan a paper drawing…", () => scanDrawing(), ""]]],
+      ["Join sheets at a match line…", needJob(joinSheets), ""], ["Scan a paper drawing…", () => scanDrawing(), ""], "-", ["Arrange sheets (rename, turn, order, remove)…", needJob(arrangeSheets), ""]]],
     ["Takeoff", [
       ["Count", tool("count"), "C"], ["Read a legend", tool("legend"), "L"], ["Run (conduit, pipe, duct)", tool("measure"), "M"], ["Circuit", tool("circuit"), "U"], ["Automatic home runs…", needJob(() => { setTool("circuit"); autoHomeRuns(); }), ""], ["Count first, sort later", needJob(startPicks), ""], ["Area", tool("area"), "A"], ["Zone", tool("zone"), "Z"], ["Ignore an area", tool("exclude"), "X"], ["Snap to the drawing on/off", () => setSnap(!SNAP), "N"], "-",
       ["Bring in this PDF's markups", needJob(importPdfMarkups), ""], ["Add an item…", needJob(() => addManualItem()), ""], ["Room finishes from a finish schedule…", needJob(roomFinishes), ""], ["Import assemblies (CSV)…", needJob(importAssemblies), ""], ["Check for gaps…", needJob(showBidGaps), ""]]],
@@ -4782,7 +4900,7 @@ const HELP = [
   ["more421", "Checking, billing and copying", "Where each number came from, prices changed by hand, progress billing, packs, shop labour, job types, copying, spotlight.", `<p><b>Where each number came from</b> (Quote tab or Quote menu): every line shows how its quantity got there (counted, clicked, from a tag, copied, measured, typed in, added by AI, or a guess) and the biggest guesses ranked by dollars. Mark a line as a guess with the pencil.</p><p><b>Prices you changed by hand:</b> lines whose price or labour differ from your price book get a "changed" tag; Quote → Review puts them back one by one or all at once.</p><p><b>Progress billing</b> (Quote tab): split the contract into stages, hold back 10%, make each invoice PDF and track billed vs left to bill. Lock the bid to add change orders.</p><p><b>Packs:</b> File → Company details → Pack sizes (or an item's "Sold in packs of"). The material list and price request round up to whole packs; tick "Price whole packs" on the Quote tab to bid them.</p><p><b>Shop vs field labour, job types and increases:</b> tick "Built in the shop" on an item to use the shop rate; pick "Labour units for" (residential, reno, service) on the Quote tab; add wage or price increases with the job dates.</p><p><b>Copy at a set spacing</b> (Edit menu): select a tick, run or markup, then set copies, spacing and rows. <b>Count first, sort later</b> (Takeoff menu): box one of each symbol, then sort them into items. <b>Bring in this PDF's markups</b> (Markups tab) and use <b>→ Takeoff</b> on any markup to make a run, area or count. <b>Copy takeoff to another job</b> (Edit menu or Select items). <b>Spotlight</b> (◎ on an item, or View menu) fades everything else. Circuits can be routed square or straight (Run details). <b>Your logo</b> prints on the marked-up drawings (File → Logo on drawing PDFs).</p>`],
 ];
 const KEYS = [["V", "Select"], ["H or Space+drag", "Pan"], ["C", "Count"], ["L", "Legend"], ["M", "Run"], ["U", "Circuit"], ["A", "Area"], ["Z", "Zone"], ["S", "Scale"], ["X", "Ignore an area"], ["K / T / Q / W / D / B / I / P / O", "Cloud, Text, Callout, Arrow, Dimension, Box, Highlight, Stamp, Photo"], ["N", "Snap to the drawing on or off"], ["Alt+click", "Place one point without snapping"], ["Enter / double-click", "Finish a run or area"], ["Esc", "Cancel"], ["Delete", "Delete selected"], ["Ctrl+Z / Ctrl+Y", "Undo / redo"], ["Ctrl+F", "Find text on drawings"], ["Ctrl+K", "Find a command"], ["F1", "Help centre"], ["+ / − / 0", "Zoom in, out, fit"], ["PgUp / PgDn", "Previous / next sheet"], ["[ / ] / F", "Sheets panel, right panel, both"]];
-const NEWS = [["4.21.1", "Fixes: a legend box can now take in the legend's border; the same legend printed on other sheets is no longer counted; the count message matches the Takeoff list; sheet cards update tick counts and \"no scale\" right away; a double-click to finish a circuit no longer counts the last device twice; the Job costing hours section stays open while you type; a second addendum is named \"Addendum 2\" (not \"Addendum 11\")."], ["4.21", "Where each number came from (and the biggest guesses by dollars), progress billing with holdback and invoice PDFs, copy at a set spacing, count first and sort later, turn markups (yours or the PDF's) into takeoff, shop vs field labour, wage and price increases over the job, labour units by job type, copy takeoff to another job, your logo on drawing PDFs, straight or square routing, buy in whole packs, spotlight one item, and prices you changed by hand."], ["4.20.1", "Items made from a schedule row, a tag or found text now go in the right category, so light fixtures land under Lighting instead of Receptacles. Fixes Google Play subscription start-up on Android."], ["4.20", "Have AI do takeoff steps: type a job like \"count every GFCI on E-201\", check the plan, and it runs with the app's own tools (Undo all puts it back). Save a schedule, then click any tag on the plans to see its row, make or fill its item and count every one. Room finishes: read the finish schedule and floor, base, wall and ceiling finishes go on every room. New job from a bid invite email. Job costs: add your usual permits, rentals and fees to a bid in one click."], ["4.19.1", "Counting no longer ticks letters and numbers in room names and tags (like the S in STORAGE or the 0 in 106) as devices."], ["4.19", "Automatic home runs: tick the counted devices, click the panel, and circuits are grouped, routed and measured for you. Compare supplier prices line by line and use the cheapest. Job spec: set wiring method, conductor, wire size and box type once, and assemblies follow."], ["4.18", "Snap: runs, areas, scale and dimensions lock to line ends, corners and walls on the drawing (N turns it off, Alt places a point freely). New Dimension markup shows a scaled length on the sheet. Password-protected drawing sets now open: enter the password once."], ["4.17.1", "30-day test codes for people trying the app, and small fixes."], ["4.17", "Menu bar with every command, Find a command (Ctrl+K), a full help centre with how-to videos; open drawings from email or Files; scan a paper drawing; ask the AI about the whole set; join sheets at a match line."], ["4.16", "Wall types from tags, same-fill areas, panel schedules linked to circuits, faster big sets."], ["4.15", "Teach the matcher, one-click rooms, circles and arcs, plain-words reports, spec reader, receipts in job costing, photo quick quote."], ["4.14", "Grey drawings, bid tracker, handoff package, quick quote, plans vs schedule, voltage drop check."], ["4.13", "Zones, fittings from runs, split runs, sheet links, callouts, custom columns, conditional parts, past-job benchmarks."], ["4.12", "Read supplier quote PDFs, recycle bin, build order, assembly import, copy to other sheets."], ["4.11", "Count by text, sheet status, bulk edit, move and swap, price age, gap check, compare versions, QuickBooks CSV, simple mode."]];
+const NEWS = [["4.22", "Headers and footers on drawing PDFs (job, sheet, date, status line, page X of Y), saved once as your template. Labels on the drawing: pick what shows beside each run, area and count (item name, length, circuit, spec, system, zone), on screen and in the PDF. Arrange sheets: rename, turn a sideways sheet (takeoff turns with it), reorder, add a blank page or remove one sheet."], ["4.21.1", "Fixes: a legend box can now take in the legend's border; the same legend printed on other sheets is no longer counted; the count message matches the Takeoff list; sheet cards update tick counts and \"no scale\" right away; a double-click to finish a circuit no longer counts the last device twice; the Job costing hours section stays open while you type; a second addendum is named \"Addendum 2\" (not \"Addendum 11\")."], ["4.21", "Where each number came from (and the biggest guesses by dollars), progress billing with holdback and invoice PDFs, copy at a set spacing, count first and sort later, turn markups (yours or the PDF's) into takeoff, shop vs field labour, wage and price increases over the job, labour units by job type, copy takeoff to another job, your logo on drawing PDFs, straight or square routing, buy in whole packs, spotlight one item, and prices you changed by hand."], ["4.20.1", "Items made from a schedule row, a tag or found text now go in the right category, so light fixtures land under Lighting instead of Receptacles. Fixes Google Play subscription start-up on Android."], ["4.20", "Have AI do takeoff steps: type a job like \"count every GFCI on E-201\", check the plan, and it runs with the app's own tools (Undo all puts it back). Save a schedule, then click any tag on the plans to see its row, make or fill its item and count every one. Room finishes: read the finish schedule and floor, base, wall and ceiling finishes go on every room. New job from a bid invite email. Job costs: add your usual permits, rentals and fees to a bid in one click."], ["4.19.1", "Counting no longer ticks letters and numbers in room names and tags (like the S in STORAGE or the 0 in 106) as devices."], ["4.19", "Automatic home runs: tick the counted devices, click the panel, and circuits are grouped, routed and measured for you. Compare supplier prices line by line and use the cheapest. Job spec: set wiring method, conductor, wire size and box type once, and assemblies follow."], ["4.18", "Snap: runs, areas, scale and dimensions lock to line ends, corners and walls on the drawing (N turns it off, Alt places a point freely). New Dimension markup shows a scaled length on the sheet. Password-protected drawing sets now open: enter the password once."], ["4.17.1", "30-day test codes for people trying the app, and small fixes."], ["4.17", "Menu bar with every command, Find a command (Ctrl+K), a full help centre with how-to videos; open drawings from email or Files; scan a paper drawing; ask the AI about the whole set; join sheets at a match line."], ["4.16", "Wall types from tags, same-fill areas, panel schedules linked to circuits, faster big sets."], ["4.15", "Teach the matcher, one-click rooms, circles and arcs, plain-words reports, spec reader, receipts in job costing, photo quick quote."], ["4.14", "Grey drawings, bid tracker, handoff package, quick quote, plans vs schedule, voltage drop check."], ["4.13", "Zones, fittings from runs, split runs, sheet links, callouts, custom columns, conditional parts, past-job benchmarks."], ["4.12", "Read supplier quote PDFs, recycle bin, build order, assembly import, copy to other sheets."], ["4.11", "Count by text, sheet status, bulk edit, move and swap, price age, gap check, compare versions, QuickBooks CSV, simple mode."]];
 let VIDEOS = null;
 async function loadVideos() { if (VIDEOS) return VIDEOS; try { const r = await fetch(VIDEO_URL, { cache: "no-cache" }); VIDEOS = r.ok ? ((await r.json()).videos || []) : []; } catch (e) { VIDEOS = null; return null; } return VIDEOS; }
 function openHelp(section = null, query = "") {
@@ -4839,6 +4957,7 @@ function bind() {
   $("#btnSettings").onclick = openSettings; $("#btnHome").onclick = showHome; $("#btnSimple").onclick = toggleSimple;
   $("#fileHome").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
   $("#fileAdd").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+  $("#arrBtn").onclick = () => { if (!S.proj || !P().pages.length) return toast("Add drawings first."); arrangeSheets(); };
   const hd = $("#homeDrop"); ["dragenter", "dragover"].forEach(ev => hd.addEventListener(ev, e => { e.preventDefault(); hd.classList.add("over"); })); ["dragleave", "drop"].forEach(ev => hd.addEventListener(ev, e => { e.preventDefault(); hd.classList.remove("over"); }));
   hd.addEventListener("drop", e => addFiles(e.dataTransfer.files));
   const vw = $("#viewer"); vw.addEventListener("dragover", e => e.preventDefault()); vw.addEventListener("drop", e => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
