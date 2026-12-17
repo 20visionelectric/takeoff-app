@@ -100,12 +100,12 @@
 
 
   /* ---------------- 30-day tester / ACCA codes ----------------
-     Each code unlocks the app for 30 days from the day it's first entered on that device.
+     Each code unlocks the app for 30 days from the day it's first entered on that device. ACCA30 is one-time per device/browser: once started there, it can't be restarted after it ends.
      Only SHA-256 hashes are kept here, so the codes can't be read from the app. Codes can't be started after the last date. */
-  var TRIAL_KEY = "tv-trial", TRIAL_DAYS = 30, TRIAL_LAST_START = Date.parse("2027-06-30T23:59:59");
+  var TRIAL_KEY = "tv-trial", ACCA_USED_KEY = "tv-acca30-used", TRIAL_DAYS = 30, TRIAL_LAST_START = Date.parse("2027-06-30T23:59:59");
   var TRIALS = {"321f440e290946d3fa9e96cbd4d8e5068497b24932f6cf74ba1d3f4d3b770df7": "Tester 1", "f91afd5a00f2ee83de7a693a701d8baa68508641118069298a454e0d58ddc608": "Tester 2", "cdd4489de0418b4a99365221e2d81ec150a8bdb6ab380b963709c9c1eb5a2ae0": "Tester 3", "6c8670d583137df338c4c2eb3093507fd6d95ad497022a2a3d199e6bbae97a1d": "Tester 4", "9c1bc88d94bdd4df79b3739983443877786de2bd853af933fc359a3186344acb": "Tester 5"};
   function readTrial() { try { return JSON.parse(localStorage.getItem(TRIAL_KEY) || "null"); } catch (e) { return null; } }
-  function trialEnds() { var t = readTrial(); return t && (TRIALS[t.h] || t.h === "ACCA30") ? t.start + TRIAL_DAYS * 864e5 : 0; }
+  function markAccaUsed(start) { try { if (!localStorage.getItem(ACCA_USED_KEY)) localStorage.setItem(ACCA_USED_KEY, String(start || Date.now())); } catch (e) {} } function trialEnds() { var t = readTrial(); if (t && t.h === "ACCA30") markAccaUsed(t.start); return t && (TRIALS[t.h] || t.h === "ACCA30") ? t.start + TRIAL_DAYS * 864e5 : 0; }
   function trialOk() { return Date.now() < trialEnds(); }
   function trialDaysLeft() { return Math.max(0, Math.ceil((trialEnds() - Date.now()) / 864e5)); }
   function trialExpired() { var e = trialEnds(); return !!e && Date.now() >= e; }
@@ -117,8 +117,8 @@
     if (String(code).trim().toUpperCase() === "ACCA30") h = "ACCA30"; else if (!TRIALS[h]) return { ok: false, msg: "That code isn't valid." };
     var t = readTrial();
     if (t && t.h === h) { return trialOk() ? { ok: true, msg: "Access: " + trialDaysLeft() + " days left." } : { ok: false, msg: "This test code has ended (30 days)." }; }
-    if (Date.now() > TRIAL_LAST_START) return { ok: false, msg: "This code can no longer be started." };
-    try { localStorage.setItem(TRIAL_KEY, JSON.stringify({ h: h, start: Date.now() })); } catch (e) { return { ok: false, msg: "Couldn't save the code on this device." }; }
+    if (h === "ACCA30") { var used = null; try { used = localStorage.getItem(ACCA_USED_KEY); } catch (e) {} if (used) return { ok: false, msg: "ACCA30 has already been used on this device and can't be started again." }; } if (Date.now() > TRIAL_LAST_START) return { ok: false, msg: "This code can no longer be started." };
+    try { localStorage.setItem(TRIAL_KEY, JSON.stringify({ h: h, start: Date.now() })); if (h === "ACCA30") markAccaUsed(Date.now()); } catch (e) { return { ok: false, msg: "Couldn't save the code on this device." }; }
     return { ok: true, msg: "Access started: 30 days." };
   }
 
