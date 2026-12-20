@@ -3,7 +3,7 @@
 (function () {
   "use strict";
   var CODE_KEY = "tv-access-code", LIC_KEY = "tv-licence";
-  var CODES = { "20VISION-REVIEW-2026": true };
+  var CODES = {};
   // Lemon Squeezy checkout for the $7.99/month desktop subscription
   var BUY_URL = "https://20vision.lemonsqueezy.com/checkout/buy/13cb22b3-7246-417d-bd9b-9849f1a581a3";
   var MANAGE_URL = "https://app.lemonsqueezy.com/my-orders";
