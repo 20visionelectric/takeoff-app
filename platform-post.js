@@ -6,7 +6,7 @@
   var ENT_KEY = "tv-entitled";              // cached entitlement for offline use
   var GRACE_MS = 7 * 24 * 3600 * 1000;      // keep working offline for 7 days after last check
   var CODE_KEY = "tv-access-code";          // reviewer / complimentary access code
-  var CODES = { "20VISION-REVIEW-2026": true };
+  var CODES = {};
   function codeOk() { try { return !!CODES[(localStorage.getItem(CODE_KEY) || "").trim().toUpperCase()]; } catch (e) { return false; } }
   var T = window.TVPlatform;
   var IOS = (function () { try { return window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === "ios"; } catch (e) { return false; } })();
