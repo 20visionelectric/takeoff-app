@@ -1,5 +1,5 @@
-// Offline cache for 20 Vision Material Take Off. Version 8188ad5eae
-const CACHE = "tv-8188ad5eae";
+// Offline cache for 20 Vision Material Take Off. Version a788006464
+const CACHE = "tv-a788006464";
 const FILES = ["./", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "index.html", "manifest.webmanifest", "platform-desktop.js", "platform-post.js", "platform-pre.js", "vendor/jszip.min.js", "vendor/pdf-lib.min.js", "vendor/pdf.min.mjs", "vendor/pdf.worker.min.mjs"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
